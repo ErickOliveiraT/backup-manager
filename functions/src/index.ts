@@ -1,11 +1,11 @@
 import { onRequest } from 'firebase-functions/v2/https'
 import { onSchedule } from 'firebase-functions/v2/scheduler'
+import { setGlobalOptions } from 'firebase-functions/v2'
 import express from 'express'
 import cors from 'cors'
 import { getMessaging } from 'firebase-admin/messaging'
 import './db/database.js'
 import { requireAuth } from './middleware/auth.js'
-import authRouter from './routes/auth.js'
 import webhooksRouter from './routes/webhooks.js'
 import devicesRouter from './routes/devices.js'
 import eventsRouter from './routes/events.js'
@@ -18,51 +18,48 @@ import { getDevices } from './services/deviceService.js'
 import { calculateStatus } from './services/statusService.js'
 import { getUsersWithFcmToken } from './services/userService.js'
 
-const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? 'http://localhost:5173')
-  .split(',')
-  .map((o) => o.trim())
+setGlobalOptions({ region: 'southamerica-east1', maxInstances: 5 })
+
+// Em produção a API é servida pelo Hosting (rewrite /api/** -> bmApi), na mesma origem do frontend.
+// Mesmo assim o navegador envia `Origin` em PATCH/POST/DELETE, então os domínios do Hosting precisam constar aqui.
+// ALLOWED_ORIGINS (opcional) acrescenta outras origens, por exemplo o localhost em desenvolvimento.
+const allowedOrigins = new Set([
+  'https://bargrall-apps-backup-manager.web.app',
+  'https://bargrall-apps-backup-manager.firebaseapp.com',
+  'http://localhost:5173',
+  ...(process.env.ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean),
+])
 
 function corsMiddleware() {
   return cors({
-    origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) {
-        callback(null, true)
-      } else {
-        callback(new Error(`Origin ${origin} not allowed by CORS`))
-      }
-    },
+    // Origem não listada: sem cabeçalhos CORS (o navegador bloqueia), em vez de derrubar a requisição com 500.
+    origin: (origin, callback) => callback(null, !origin || allowedOrigins.has(origin)),
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
   })
 }
 
-function makeApp(router: express.Router, { protected: isProtected } = { protected: false }) {
-  const app = express()
-  app.use(corsMiddleware())
-  app.options('*', corsMiddleware())
-  app.use(express.json())
-  if (isProtected) app.use(requireAuth)
-  app.use('/', router)
-  return app
-}
+const app = express()
+app.use(corsMiddleware())
+app.options('*', corsMiddleware())
+app.use(express.json())
 
-const opts = { invoker: 'public' as const }
+// O Hosting repassa o caminho completo (/api/...), então as rotas ficam sob /api.
+const api = express.Router()
+api.use('/webhooks', webhooksRouter)
+api.use('/devices', requireAuth, devicesRouter)
+api.use('/events', requireAuth, eventsRouter)
+api.use('/tasks', requireAuth, tasksRouter)
+api.use('/status', requireAuth, statusRouter)
+api.use('/users', requireAuth, usersRouter)
+app.use('/api', api)
 
-export const auth = onRequest(opts, makeApp(authRouter))
+export const bmApi = onRequest({ invoker: 'public' }, app)
 
-export const webhooks = onRequest(opts, makeApp(webhooksRouter))
-
-export const devices = onRequest(opts, makeApp(devicesRouter, { protected: true }))
-
-export const events = onRequest(opts, makeApp(eventsRouter, { protected: true }))
-
-export const tasks = onRequest(opts, makeApp(tasksRouter, { protected: true }))
-
-export const status = onRequest(opts, makeApp(statusRouter, { protected: true }))
-
-export const users = onRequest(opts, makeApp(usersRouter, { protected: true }))
-
-export const dailyNotifications = onSchedule(
+export const bmDailyNotifications = onSchedule(
   { schedule: '0 20 * * *', timeZone: 'America/Sao_Paulo' },
   async () => {
     const [events, tasks, devices, users] = await Promise.all([getAllEvents(), getTasks(), getDevices(), getUsersWithFcmToken()])

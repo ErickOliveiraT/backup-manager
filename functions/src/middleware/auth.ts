@@ -1,23 +1,32 @@
 import type { Request, Response, NextFunction } from 'express'
-import jwt from 'jsonwebtoken'
+import { getAuth } from 'firebase-admin/auth'
 import { findUserByApiKey } from '../services/userService.js'
+import { hasAppClaim, isAppActive, userCanUseApp } from '../services/accessService.js'
 
-const JWT_SECRET = process.env.JWT_SECRET!
-
-export function requireAuth(req: Request, res: Response, next: NextFunction) {
+/** Exige um ID token do Firebase Auth cujo claim `apps` inclua este app. */
+export async function requireAuth(req: Request, res: Response, next: NextFunction) {
   const header = req.headers.authorization
   if (!header?.startsWith('Bearer ')) {
     res.status(401).json({ error: 'Unauthorized' })
     return
   }
 
+  let decoded
   try {
-    const payload = jwt.verify(header.slice(7), JWT_SECRET) as { userId: string; username: string }
-    req.user = { userId: payload.userId, username: payload.username }
-    next()
+    // checkRevoked: bloqueio de usuário / remoção de app no painel valem na hora.
+    decoded = await getAuth().verifyIdToken(header.slice(7), true)
   } catch {
     res.status(401).json({ error: 'Invalid or expired token' })
+    return
   }
+
+  if (!hasAppClaim(decoded) || !(await isAppActive())) {
+    res.status(403).json({ error: 'No access to this app' })
+    return
+  }
+
+  req.user = { userId: decoded.uid, email: decoded.email ?? '' }
+  next()
 }
 
 export async function requireApiKey(req: Request, res: Response, next: NextFunction) {
@@ -35,6 +44,11 @@ export async function requireApiKey(req: Request, res: Response, next: NextFunct
     return
   }
 
-  req.user = { userId: user.id, username: user.username }
+  if (!(await userCanUseApp(user.id))) {
+    res.status(403).json({ error: 'No access to this app' })
+    return
+  }
+
+  req.user = { userId: user.id, email: '' }
   next()
 }
