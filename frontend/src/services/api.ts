@@ -1,10 +1,11 @@
 import type { Device, BackupEvent, StatusEntry, Task, PaginatedDevices, PaginatedEvents, PaginatedTasks, User } from '../types'
-import { getToken, clearToken } from './auth'
+import { getIdToken, logout } from './auth'
 
-const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3001'
+// Em produção a API fica na mesma origem (rewrite do Hosting: /api/** -> função bmApi).
+const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const token = getToken()
+  const token = await getIdToken()
   const headers: Record<string, string> = {
     ...(options?.headers as Record<string, string>),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -12,8 +13,8 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
   const res = await fetch(`${BASE_URL}${path}`, { ...options, headers })
 
-  if (res.status === 401 && path !== '/auth/login') {
-    clearToken()
+  if (res.status === 401) {
+    await logout()
     window.location.replace('/login')
     return new Promise(() => {})
   }
@@ -26,13 +27,6 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
 }
-
-export const login = (username: string, password: string) =>
-  request<{ token: string }>('/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password }),
-  })
 
 export const fetchStatus = () => request<StatusEntry[]>('/status')
 
@@ -134,13 +128,6 @@ export const fetchMe = () => request<User>('/users/me')
 
 export const regenerateApiKey = () =>
   request<{ api_key: string }>('/users/me/api-key', { method: 'POST' })
-
-export const changePassword = (current_password: string, new_password: string) =>
-  request<void>('/users/me/password', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ current_password, new_password }),
-  })
 
 export const updateNotificationPreference = (preference: User['notification_preference']) =>
   request<void>('/users/me/notifications', {

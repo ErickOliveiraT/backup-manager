@@ -8,7 +8,8 @@ import { EventsPage } from './pages/EventsPage'
 import { LoginPage } from './pages/LoginPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { LastUpdatedProvider } from './context/LastUpdatedContext'
-import { isAuthenticated } from './services/auth'
+import { useEffect, useState } from 'react'
+import { waitForAuth } from './services/auth'
 
 function AppFooter() {
   return (
@@ -33,7 +34,12 @@ function Layout({ children }: { children: React.ReactNode }) {
 }
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  if (!isAuthenticated()) return <Navigate to="/login" replace />
+  const [state, setState] = useState<'loading' | 'in' | 'out'>('loading')
+  useEffect(() => {
+    void waitForAuth().then((u) => setState(u ? 'in' : 'out'))
+  }, [])
+  if (state === 'loading') return <div className="min-h-screen bg-[#0f1117]" />
+  if (state === 'out') return <Navigate to="/login" replace />
   return <>{children}</>
 }
 

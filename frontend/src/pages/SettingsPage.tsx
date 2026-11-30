@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Key, Eye, EyeOff, Copy, RefreshCw, Check, Lock, Bell } from 'lucide-react'
-import { fetchMe, regenerateApiKey, changePassword, updateNotificationPreference } from '../services/api'
+import { fetchMe, regenerateApiKey, updateNotificationPreference } from '../services/api'
+import { changePassword } from '../services/auth'
 import type { User } from '../types'
 
 function PasswordField({
@@ -157,8 +158,8 @@ export function SettingsPage() {
               <span className="text-gray-200 text-sm">{user.name}</span>
             </div>
             <div className="px-6 py-4 flex items-center justify-between">
-              <span className="text-gray-400 text-sm">Username</span>
-              <span className="text-gray-200 text-sm font-mono">{user.username}</span>
+              <span className="text-gray-400 text-sm">E-mail</span>
+              <span className="text-gray-200 text-sm font-mono">{user.email}</span>
             </div>
 
             <div className="px-6 py-5">

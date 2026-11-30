@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { Shield, RefreshCw, LogOut } from 'lucide-react'
 import { useLastUpdated } from '../context/LastUpdatedContext'
-import { clearToken } from '../services/auth'
+import { logout } from '../services/auth'
 
 function relativeTime(date: Date | null): string {
   if (!date) return '—'
@@ -25,7 +25,7 @@ export function Navbar() {
   const navigate = useNavigate()
 
   const handleLogout = () => {
-    clearToken()
+    void logout()
     navigate('/login')
   }
 

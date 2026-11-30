@@ -48,7 +48,7 @@ export interface PaginatedTasks {
 export interface User {
   id: string
   name: string
-  username: string
+  email: string
   api_key: string
   notification_preference: 'none' | 'warning_and_critical' | 'critical_only'
 }

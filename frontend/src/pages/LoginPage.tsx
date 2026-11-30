@@ -1,11 +1,10 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Shield, Eye, EyeOff } from 'lucide-react'
-import { login } from '../services/api'
-import { setToken } from '../services/auth'
+import { signIn } from '../services/auth'
 
 export function LoginPage() {
-  const [username, setUsername] = useState('')
+  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -17,11 +16,10 @@ export function LoginPage() {
     setError('')
     setLoading(true)
     try {
-      const { token } = await login(username, password)
-      setToken(token)
+      await signIn(email, password)
       navigate('/', { replace: true })
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Login failed')
+      setError('Invalid e-mail or password')
     } finally {
       setLoading(false)
     }
@@ -40,13 +38,13 @@ export function LoginPage() {
 
         <form onSubmit={handleSubmit} className="bg-[#1a1f2e] border border-[#2a3040] rounded-xl p-6 flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <label className="text-gray-400 text-xs">Username</label>
+            <label className="text-gray-400 text-xs">E-mail</label>
             <input
-              type="text"
+              type="email"
               autoFocus
-              autoComplete="username"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
               required
               className="bg-gray-900 border border-gray-600 text-gray-200 text-sm rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 placeholder-gray-600"
             />
