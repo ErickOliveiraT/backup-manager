@@ -12,8 +12,8 @@ import {
 import { Bell, Copy, Eye, EyeOff, Key, Lock, LogOut, RefreshCw, Shield } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
-import { changePassword, getMe, regenerateApiKey, updateNotificationPreference } from '../../src/services/api';
-import { clearToken } from '../../src/services/auth';
+import { getMe, regenerateApiKey, updateNotificationPreference } from '../../src/services/api';
+import { changePassword, clearToken } from '../../src/services/auth';
 import { colors } from '../../src/theme';
 import type { User } from '../../src/types';
 
@@ -121,7 +121,7 @@ export default function SettingsScreen() {
             </View>
 
             <View style={styles.row}><Text style={styles.rowLabel}>Name</Text><Text style={styles.rowValue}>{user?.name}</Text></View>
-            <View style={[styles.row, styles.rowBorder]}><Text style={styles.rowLabel}>Username</Text><Text style={[styles.rowValue, styles.mono]}>{user?.username}</Text></View>
+            <View style={[styles.row, styles.rowBorder]}><Text style={styles.rowLabel}>E-mail</Text><Text style={[styles.rowValue, styles.mono]}>{user?.email}</Text></View>
 
             <View style={styles.keySection}>
               <View style={styles.keyRow}>

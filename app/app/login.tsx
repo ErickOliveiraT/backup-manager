@@ -11,25 +11,23 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { login } from '../src/services/api';
-import { setToken } from '../src/services/auth';
+import { signIn } from '../src/services/auth';
 import { colors } from '../src/theme';
 
 export default function LoginScreen() {
   const router = useRouter();
-  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   async function handleLogin() {
-    if (!username || !password) return;
+    if (!email || !password) return;
     setLoading(true);
     setError('');
     try {
-      const token = await login(username, password);
-      await setToken(token);
+      await signIn(email.trim(), password);
       router.replace('/(tabs)/');
     } catch (err: any) {
       console.error('[login error]', err?.message ?? err);
@@ -53,12 +51,13 @@ export default function LoginScreen() {
 
         <TextInput
           style={styles.input}
-          placeholder="Username"
+          placeholder="E-mail"
           placeholderTextColor={colors.textMuted}
-          value={username}
-          onChangeText={setUsername}
+          value={email}
+          onChangeText={setEmail}
           autoCapitalize="none"
           autoCorrect={false}
+          keyboardType="email-address"
         />
 
         <View style={styles.passwordWrap}>
@@ -83,9 +82,9 @@ export default function LoginScreen() {
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
         <Pressable
-          style={[styles.button, (loading || !username || !password) && styles.buttonDisabled]}
+          style={[styles.button, (loading || !email || !password) && styles.buttonDisabled]}
           onPress={handleLogin}
-          disabled={loading || !username || !password}
+          disabled={loading || !email || !password}
         >
           {loading ? (
             <ActivityIndicator color="#fff" size="small" />
