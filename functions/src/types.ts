@@ -25,10 +25,7 @@ export interface Task {
 }
 
 export interface User {
-  id: string
-  name: string
-  username: string
-  password_hash: string
+  id: string // uid do Firebase Auth
   api_key: string
   created_at: string
   notification_preference: 'none' | 'warning_and_critical' | 'critical_only'

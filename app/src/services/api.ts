@@ -11,7 +11,7 @@ import type {
   User,
 } from '../types';
 
-const BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL ?? 'https://us-central1-backup-manager-2ae79.cloudfunctions.net';
+const BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL ?? 'https://bargrall-apps-backup-manager.web.app/api';
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = await getToken();
@@ -25,7 +25,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
   const res = await fetch(`${BASE_URL}${path}`, { ...options, headers });
 
-  if (res.status === 401 && !path.startsWith('/auth/')) {
+  if (res.status === 401) {
     await clearToken();
     router.replace('/login');
     throw new Error('Unauthorized');
@@ -38,14 +38,6 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
-}
-
-export async function login(username: string, password: string): Promise<string> {
-  const data = await request<{ token: string }>('/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ username, password }),
-  });
-  return data.token;
 }
 
 export async function getStatus(): Promise<StatusEntry[]> {
@@ -135,13 +127,6 @@ export async function getMe(): Promise<User> {
 export async function regenerateApiKey(): Promise<string> {
   const data = await request<{ api_key: string }>('/users/me/api-key', { method: 'POST' });
   return data.api_key;
-}
-
-export async function changePassword(current_password: string, new_password: string): Promise<void> {
-  return request<void>('/users/me/password', {
-    method: 'POST',
-    body: JSON.stringify({ current_password, new_password }),
-  });
 }
 
 export async function updateNotificationPreference(preference: User['notification_preference']): Promise<void> {

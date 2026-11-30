@@ -3,7 +3,7 @@ import { X, Copy, Check } from 'lucide-react'
 import type { Task } from '../types'
 import { fetchMe } from '../services/api'
 
-const ENDPOINT = `${import.meta.env.VITE_API_BASE_URL ?? ''}/webhooks/sync`
+const ENDPOINT = `${import.meta.env.VITE_API_BASE_URL ?? `${window.location.origin}/api`}/webhooks/sync`
 
 function buildPayload(task: Task, apiKey: string) {
   return {
