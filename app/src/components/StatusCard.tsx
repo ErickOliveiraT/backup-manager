@@ -13,6 +13,15 @@ function timeAgo(dateStr: string): string {
   return `${Math.floor(hrs / 24)}d ago`;
 }
 
+function timeUntil(dateStr: string): string {
+  const mins = Math.max(0, Math.floor((new Date(dateStr).getTime() - Date.now()) / 60000));
+  if (mins < 1) return 'now';
+  if (mins < 60) return `in ${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `in ${hrs}h`;
+  return `in ${Math.floor(hrs / 24)}d`;
+}
+
 export function StatusCard({ entry }: { entry: StatusEntry }) {
   const color = statusColor[entry.status];
   const time = entry.last_event?.timestamp ? timeAgo(entry.last_event.timestamp) : '—';
@@ -26,6 +35,7 @@ export function StatusCard({ entry }: { entry: StatusEntry }) {
       <Text style={styles.task} numberOfLines={1}>{entry.task}</Text>
       <View style={styles.footer}>
         <Text style={styles.meta}>{time}</Text>
+        {entry.next_expected && <Text style={styles.meta}>next {timeUntil(entry.next_expected)}</Text>}
         <Text style={styles.meta}>{entry.event_count} events</Text>
       </View>
     </View>

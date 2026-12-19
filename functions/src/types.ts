@@ -39,4 +39,5 @@ export interface StatusEntry {
   status: 'healthy' | 'warning' | 'critical'
   event_count: number
   task_config?: Task
+  next_expected?: string
 }

@@ -18,6 +18,15 @@ function timeAgo(timestamp: string): string {
   return `${Math.floor(hours / 24)}d ago`
 }
 
+function timeUntil(timestamp: string): string {
+  const minutes = Math.max(0, Math.floor((new Date(timestamp).getTime() - Date.now()) / 60000))
+  if (minutes < 1) return 'now'
+  if (minutes < 60) return `in ${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `in ${hours}h`
+  return `in ${Math.floor(hours / 24)}d`
+}
+
 const STATUS_CONFIG = {
   healthy:  { dot: 'bg-green-500',  bar: 'bg-green-500',  badge: 'bg-green-500/10 text-green-400',   label: 'Healthy'  },
   warning:  { dot: 'bg-yellow-400', bar: 'bg-yellow-400', badge: 'bg-yellow-500/10 text-yellow-400', label: 'Warning'  },
@@ -41,6 +50,7 @@ export function StatusCard({ entry, eventCount, deviceName, compact = false }: P
         </div>
         <span className={`text-xs font-medium px-2 py-0.5 rounded-full shrink-0 ${badge}`}>{label}</span>
         <span className="text-gray-500 text-xs shrink-0">{timeAgo(entry.last_event.timestamp)}</span>
+        {entry.next_expected && <span className="text-gray-600 text-xs shrink-0">next {timeUntil(entry.next_expected)}</span>}
         <span className="text-gray-600 text-xs shrink-0">{eventCount} {eventCount === 1 ? 'event' : 'events'}</span>
       </div>
     )
@@ -68,7 +78,10 @@ export function StatusCard({ entry, eventCount, deviceName, compact = false }: P
         </div>
 
         <div className="flex items-center justify-between pt-2 border-t border-[#2a3040] text-gray-500 text-xs">
-          <span>{timeAgo(entry.last_event.timestamp)}</span>
+          <span>
+            {timeAgo(entry.last_event.timestamp)}
+            {entry.next_expected && <span className="text-gray-600"> · next {timeUntil(entry.next_expected)}</span>}
+          </span>
           <span>{eventCount} {eventCount === 1 ? 'event' : 'events'}</span>
         </div>
       </div>

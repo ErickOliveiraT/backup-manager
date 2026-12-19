@@ -1,8 +1,18 @@
+import { CronExpressionParser } from 'cron-parser'
 import type { BackupEvent, Device, Task, StatusEntry } from '../types.js'
 
 const HOUR = 60 * 60 * 1000
 const DEFAULT_WARNING_H = 24
 const DEFAULT_CRITICAL_H = 72
+
+function nextExpected(cron?: string): string | undefined {
+  if (!cron?.trim()) return undefined
+  try {
+    return CronExpressionParser.parse(cron).next().toDate().toISOString()
+  } catch {
+    return undefined
+  }
+}
 
 export function calculateStatus(events: BackupEvent[], tasks: Task[], devices: Device[]): StatusEntry[] {
   const deviceIds = new Set(devices.map((d) => d.id))
@@ -53,7 +63,7 @@ export function calculateStatus(events: BackupEvent[], tasks: Task[], devices: D
       }
     }
 
-    result.push({ device_id, task, last_event: lastEvent, status, event_count: groupEvents.length, task_config: taskConfig })
+    result.push({ device_id, task, last_event: lastEvent, status, event_count: groupEvents.length, task_config: taskConfig, next_expected: nextExpected(taskConfig?.cron) })
   }
 
   return result
