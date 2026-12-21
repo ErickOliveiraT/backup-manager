@@ -1,327 +1,215 @@
-import { useEffect, useState, useCallback } from 'react'
-import { Plus } from 'lucide-react'
-import { fetchTasks, fetchDevices, updateTask, deleteTask } from '../services/api'
+import { useEffect, useState, useCallback, useMemo } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { Plus, Pencil, Trash2, Code2, History, ListChecks } from 'lucide-react'
+import { fetchTasks, fetchDevices, fetchStatus, deleteTask } from '../services/api'
 import { useLastUpdated } from '../context/LastUpdatedContext'
 import { TableSkeleton } from '../components/Skeleton'
 import { WebhookModal } from '../components/WebhookModal'
-import { AddTaskModal } from '../components/AddTaskModal'
-import type { Task, Device, PaginatedTasks } from '../types'
+import { TaskFormModal } from '../components/TaskFormModal'
+import {
+  Button, Card, ConfirmDialog, EmptyState, IconButton, PageHeader, Pagination, Select, StatusBadge, Table, Td, Th, Tr,
+} from '../components/ui'
+import { statusKey, DEFAULT_CRITICAL_HOURS, DEFAULT_WARNING_HOURS } from '../lib/status'
+import { timeAgo, timeUntil, formatDateTime } from '../lib/time'
+import type { Task, Device, PaginatedTasks, StatusEntry } from '../types'
 
 const LIMIT = 10
 
-interface EditState {
-  cron: string
-  warning_hours: string
-  critical_hours: string
-}
-
-function taskKey(t: Task) {
-  return t.id
-}
-
-function Pagination({
-  page,
-  pages,
-  total,
-  onPage,
-}: {
-  page: number
-  pages: number
-  total: number
-  onPage: (p: number) => void
-}) {
-  const from = total === 0 ? 0 : (page - 1) * LIMIT + 1
-  const to = Math.min(page * LIMIT, total)
-
-  const nums: (number | '...')[] = []
-  if (pages <= 7) {
-    for (let i = 1; i <= pages; i++) nums.push(i)
-  } else {
-    nums.push(1)
-    if (page > 3) nums.push('...')
-    for (let i = Math.max(2, page - 1); i <= Math.min(pages - 1, page + 1); i++) nums.push(i)
-    if (page < pages - 2) nums.push('...')
-    nums.push(pages)
-  }
-
-  return (
-    <div className="flex items-center justify-between flex-wrap gap-3 px-1">
-      <span className="text-gray-500 text-xs">
-        {total === 0 ? '0 tasks' : `${from}–${to} of ${total} tasks`}
-      </span>
-      {pages > 1 && (
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => onPage(page - 1)}
-            disabled={page <= 1}
-            className="px-2 py-1 text-xs rounded text-gray-400 hover:text-white hover:bg-gray-700 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-          >
-            ←
-          </button>
-          {nums.map((p, i) =>
-            p === '...' ? (
-              <span key={`e${i}`} className="px-1 text-gray-600 text-xs">
-                …
-              </span>
-            ) : (
-              <button
-                key={p}
-                onClick={() => onPage(p)}
-                className={`w-7 h-7 text-xs rounded transition-colors ${
-                  p === page
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-gray-400 hover:text-white hover:bg-gray-700'
-                }`}
-              >
-                {p}
-              </button>
-            )
-          )}
-          <button
-            onClick={() => onPage(page + 1)}
-            disabled={page >= pages}
-            className="px-2 py-1 text-xs rounded text-gray-400 hover:text-white hover:bg-gray-700 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-          >
-            →
-          </button>
-        </div>
-      )}
-    </div>
+function Hours({ value, fallback }: { value?: number; fallback: number }) {
+  return value !== undefined ? (
+    <span className="text-gray-200">{value}h</span>
+  ) : (
+    <span className="text-gray-600" title="Default">{fallback}h</span>
   )
 }
 
 export function TasksPage() {
   const [paginated, setPaginated] = useState<PaginatedTasks>({ data: [], total: 0, page: 1, pages: 1 })
   const [devices, setDevices] = useState<Device[]>([])
+  const [status, setStatus] = useState<StatusEntry[]>([])
+  const [params, setParams] = useSearchParams()
+  const deviceFilter = params.get('device') ?? ''
   const [page, setPage] = useState(1)
-  const [deviceFilter, setDeviceFilter] = useState('')
-  const [editingId, setEditingId] = useState<string | null>(null)
   const [webhookTask, setWebhookTask] = useState<Task | null>(null)
+  const [editingTask, setEditingTask] = useState<Task | null>(null)
   const [showAddModal, setShowAddModal] = useState(false)
-  const [editForm, setEditForm] = useState<EditState>({ cron: '', warning_hours: '', critical_hours: '' })
-  const [confirmingId, setConfirmingId] = useState<string | null>(null)
-  const [editError, setEditError] = useState('')
+  const [deleting, setDeleting] = useState<Task | null>(null)
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   const [loading, setLoading] = useState(true)
-  const { setRefresh } = useLastUpdated()
+  const { setRefresh, setLastUpdated } = useLastUpdated()
 
   const load = useCallback(async (df: string, p: number) => {
-    setLoading(true)
-    const [t, d] = await Promise.all([
-      fetchTasks({ device_id: df || undefined, page: p, limit: LIMIT }),
-      fetchDevices(),
-    ])
-    setPaginated(t)
-    setDevices(d)
-    setLoading(false)
-  }, [])
+    try {
+      const [t, d, s] = await Promise.all([
+        fetchTasks({ device_id: df || undefined, page: p, limit: LIMIT }),
+        fetchDevices(),
+        fetchStatus(),
+      ])
+      setPaginated(t)
+      setDevices(d)
+      setStatus(s)
+      setLastUpdated(new Date())
+    } finally {
+      setLoading(false)
+    }
+  }, [setLastUpdated])
 
-  useEffect(() => {
-    load(deviceFilter, page)
-  }, [load, deviceFilter, page])
+  useEffect(() => { void load(deviceFilter, page) }, [load, deviceFilter, page])
+  useEffect(() => { setRefresh(() => load(deviceFilter, page)) }, [setRefresh, load, deviceFilter, page])
 
-  useEffect(() => {
-    setRefresh(() => load(deviceFilter, page))
-  }, [setRefresh, load, deviceFilter, page])
+  const statusMap = useMemo(() => new Map(status.map((s) => [statusKey(s.device_id, s.task), s])), [status])
+  const deviceName = useMemo(() => new Map(devices.map((d) => [d.id, d.name || d.id])), [devices])
 
   const handleDeviceFilterChange = (value: string) => {
     setPage(1)
-    setDeviceFilter(value)
+    setParams(value ? { device: value } : {}, { replace: true })
   }
 
-  const startEdit = (task: Task) => {
-    setEditingId(task.id)
-    setEditError('')
-    setEditForm({
-      cron: task.cron ?? '',
-      warning_hours: task.warning_hours !== undefined ? String(task.warning_hours) : '',
-      critical_hours: task.critical_hours !== undefined ? String(task.critical_hours) : '',
-    })
-  }
-
-  const cancelEdit = () => {
-    setEditingId(null)
-    setEditError('')
-  }
-
-  const saveEdit = async (id: string) => {
-    setEditError('')
-    const patch: { cron?: string | null; warning_hours?: number | null; critical_hours?: number | null } = {
-      cron: editForm.cron.trim() || null,
-      warning_hours: editForm.warning_hours !== '' ? Number(editForm.warning_hours) : null,
-      critical_hours: editForm.critical_hours !== '' ? Number(editForm.critical_hours) : null,
-    }
+  const handleDelete = async () => {
+    if (!deleting) return
+    setDeleteBusy(true)
+    setDeleteError('')
     try {
-      await updateTask(id, patch)
-      setEditingId(null)
+      await deleteTask(deleting.id)
+      setDeleting(null)
       await load(deviceFilter, page)
     } catch (err) {
-      setEditError(err instanceof Error ? err.message : 'Failed to save')
+      setDeleteError(err instanceof Error ? err.message : 'Failed to delete')
+    } finally {
+      setDeleteBusy(false)
     }
   }
 
-  const handleDeleteConfirm = async (id: string) => {
-    await deleteTask(id)
-    setConfirmingId(null)
-    await load(deviceFilter, page)
-  }
-
-  const inputCls = 'bg-gray-900 border border-gray-600 text-gray-200 text-xs rounded px-2 py-1 w-full focus:outline-none focus:ring-1 focus:ring-indigo-500 placeholder-gray-600'
   const tasks = paginated.data
+  const reload = () => void load(deviceFilter, page)
 
   return (
-    <>
-    <div className="max-w-5xl mx-auto px-4 py-8 flex flex-col gap-8">
-      <section>
-        <div className="flex items-center justify-between mb-4 gap-4 flex-wrap">
-          <div className="flex items-center gap-3">
-            <h1 className="text-white text-2xl font-bold">Tasks</h1>
-            {!loading && devices.length > 0 && (
-              <select
-                value={deviceFilter}
-                onChange={(e) => handleDeviceFilterChange(e.target.value)}
-                className="bg-gray-800 border border-gray-600 text-gray-200 text-sm rounded-md px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              >
+    <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-6 flex flex-col gap-5">
+      <PageHeader
+        title="Tasks"
+        description="Backup jobs being monitored, with their schedule and alert thresholds."
+        actions={
+          <>
+            {devices.length > 0 && (
+              <Select toolbar value={deviceFilter} onChange={(e) => handleDeviceFilterChange(e.target.value)} aria-label="Filter by device">
                 <option value="">All devices</option>
                 {devices.map((d) => (
                   <option key={d.id} value={d.id}>{d.name || d.id}</option>
                 ))}
-              </select>
+              </Select>
             )}
-          </div>
-          <button
-            onClick={() => setShowAddModal(true)}
-            className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium rounded-md px-3 py-2 transition-colors"
-          >
-            <Plus size={15} />
-            Add Task
-          </button>
-        </div>
+            <Button icon={Plus} onClick={() => setShowAddModal(true)}>Add task</Button>
+          </>
+        }
+      />
 
+      <Card className="overflow-hidden">
         {loading ? (
           <TableSkeleton cols={6} />
         ) : tasks.length === 0 ? (
-          <p className="text-gray-500 text-sm">{paginated.total === 0 && !deviceFilter ? 'No tasks found. They are created automatically when a webhook arrives, or manually below.' : 'No tasks for this device.'}</p>
-        ) : (
-          <>
-          <div className="overflow-hidden rounded-xl border border-gray-700 mb-3">
-            <table className="w-full text-sm text-left text-gray-300">
-              <thead className="bg-gray-800 text-gray-400 text-xs uppercase">
-                <tr>
-                  <th className="px-4 py-3">Device</th>
-                  <th className="px-4 py-3">Task</th>
-                  <th className="px-4 py-3">Cron</th>
-                  <th className="px-4 py-3">Warn (h)</th>
-                  <th className="px-4 py-3">Crit (h)</th>
-                  <th className="px-4 py-3"></th>
-                </tr>
-              </thead>
-              <tbody>
-                {tasks.map((t, i) => (
-                  confirmingId === t.id ? (
-                    <tr key={taskKey(t)} className="bg-red-950/40">
-                      <td colSpan={6} className="px-4 py-3">
-                        <div className="flex items-center justify-between gap-4">
-                          <span className="text-red-300 text-xs">
-                            Delete task <span className="font-mono text-red-200">{t.task}</span> from <span className="font-mono text-red-200">{t.device_id}</span>? This cannot be undone.
-                          </span>
-                          <div className="flex gap-2 shrink-0">
-                            <button
-                              onClick={() => handleDeleteConfirm(t.id)}
-                              className="text-xs bg-red-600 hover:bg-red-500 text-white px-2 py-1 rounded transition-colors"
-                            >
-                              Delete
-                            </button>
-                            <button
-                              onClick={() => setConfirmingId(null)}
-                              className="text-xs text-gray-400 hover:text-gray-200 px-2 py-1 rounded transition-colors"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </div>
-                      </td>
-                    </tr>
-                  ) : editingId === t.id ? (
-                    <tr key={taskKey(t)} className="bg-gray-700/60">
-                      <td className="px-4 py-2 font-mono text-indigo-400 text-xs">{t.device_id}</td>
-                      <td className="px-4 py-2 font-mono text-xs">{t.task}</td>
-                      <td className="px-3 py-2">
-                        <input
-                          placeholder="e.g. 0 2 * * *"
-                          value={editForm.cron}
-                          onChange={(e) => setEditForm((f) => ({ ...f, cron: e.target.value }))}
-                          className={inputCls}
-                        />
-                      </td>
-                      <td className="px-3 py-2">
-                        <input
-                          type="number"
-                          placeholder="default"
-                          value={editForm.warning_hours}
-                          onChange={(e) => setEditForm((f) => ({ ...f, warning_hours: e.target.value }))}
-                          className={inputCls}
-                        />
-                      </td>
-                      <td className="px-3 py-2">
-                        <input
-                          type="number"
-                          placeholder="default"
-                          value={editForm.critical_hours}
-                          onChange={(e) => setEditForm((f) => ({ ...f, critical_hours: e.target.value }))}
-                          className={inputCls}
-                        />
-                      </td>
-                      <td className="px-3 py-2">
-                        <div className="flex flex-col gap-1">
-                          <div className="flex gap-2">
-                            <button onClick={() => saveEdit(t.id)} className="text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-2 py-1 rounded transition-colors">Save</button>
-                            <button onClick={cancelEdit} className="text-xs text-gray-400 hover:text-gray-200 px-2 py-1 rounded transition-colors">Cancel</button>
-                          </div>
-                          {editError && <span className="text-red-400 text-xs">{editError}</span>}
-                        </div>
-                      </td>
-                    </tr>
-                  ) : (
-                    <tr key={taskKey(t)} className={i % 2 === 0 ? 'bg-gray-900' : 'bg-gray-800/50'}>
-                      <td className="px-4 py-3 font-mono text-indigo-400 text-xs">{t.device_id}</td>
-                      <td className="px-4 py-3 font-mono text-xs">{t.task}</td>
-                      <td className="px-4 py-3 text-gray-400 font-mono text-xs">{t.cron ?? <span className="text-gray-600">—</span>}</td>
-                      <td className="px-4 py-3">{t.warning_hours !== undefined ? t.warning_hours : <span className="text-gray-600">default</span>}</td>
-                      <td className="px-4 py-3">{t.critical_hours !== undefined ? t.critical_hours : <span className="text-gray-600">default</span>}</td>
-                      <td className="px-4 py-3">
-                        <div className="flex gap-3">
-                          <button onClick={() => setWebhookTask(t)} className="text-xs text-gray-400 hover:text-gray-200 transition-colors">Payload</button>
-                          <button onClick={() => startEdit(t)} className="text-xs text-indigo-400 hover:text-indigo-300 transition-colors">Edit</button>
-                          <button onClick={() => setConfirmingId(t.id)} className="text-xs text-red-500 hover:text-red-400 transition-colors">Delete</button>
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <Pagination
-            page={paginated.page}
-            pages={paginated.pages}
-            total={paginated.total}
-            onPage={setPage}
+          <EmptyState
+            icon={ListChecks}
+            title={deviceFilter ? 'No tasks for this device' : 'No tasks yet'}
+            description={deviceFilter ? undefined : 'Tasks are created automatically when a webhook arrives, or you can add one manually.'}
+            action={<Button icon={Plus} size="sm" onClick={() => setShowAddModal(true)}>Add task</Button>}
           />
-          </>
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <Th>Task</Th>
+                <Th>Status</Th>
+                <Th>Schedule</Th>
+                <Th className="hidden md:table-cell">Warn / Crit</Th>
+                <Th className="hidden sm:table-cell">Last event</Th>
+                <Th className="w-40"><span className="sr-only">Actions</span></Th>
+              </tr>
+            </thead>
+            <tbody>
+              {tasks.map((t) => {
+                const st = statusMap.get(statusKey(t.device_id, t.task))
+                return (
+                  <Tr key={t.id}>
+                    <Td>
+                      <div className="text-gray-100 font-mono text-xs">{t.task}</div>
+                      <div className="text-gray-500 text-xs mt-0.5">{deviceName.get(t.device_id) ?? t.device_id}</div>
+                    </Td>
+                    <Td>{st ? <StatusBadge status={st.status} /> : <span className="text-gray-600 text-xs">No events</span>}</Td>
+                    <Td>
+                      {t.cron ? (
+                        <>
+                          <div className="font-mono text-xs text-gray-300">{t.cron}</div>
+                          {st?.next_expected && <div className="text-gray-500 text-xs mt-0.5">next {timeUntil(st.next_expected)}</div>}
+                        </>
+                      ) : (
+                        <span className="text-gray-600 text-xs">Not scheduled</span>
+                      )}
+                    </Td>
+                    <Td className="hidden md:table-cell text-xs tabular-nums">
+                      <Hours value={t.warning_hours} fallback={DEFAULT_WARNING_HOURS} />
+                      <span className="text-gray-600"> / </span>
+                      <Hours value={t.critical_hours} fallback={DEFAULT_CRITICAL_HOURS} />
+                    </Td>
+                    <Td className="hidden sm:table-cell text-xs tabular-nums whitespace-nowrap">
+                      {st ? (
+                        <span title={formatDateTime(st.last_event.timestamp)} className={st.last_event.status === 'error' ? 'text-red-400' : 'text-gray-400'}>
+                          {st.last_event.status === 'error' && 'failed · '}
+                          {timeAgo(st.last_event.timestamp)}
+                        </span>
+                      ) : (
+                        <span className="text-gray-600">—</span>
+                      )}
+                    </Td>
+                    <Td>
+                      <div className="flex justify-end gap-0.5">
+                        <Link
+                          to={`/events?${new URLSearchParams({ device_id: t.device_id, task: t.task })}`}
+                          title="Event history"
+                          aria-label="Event history"
+                          className="p-2 rounded-lg text-gray-400 hover:text-white hover:bg-line/70 transition-colors"
+                        >
+                          <History size={15} />
+                        </Link>
+                        <IconButton icon={Code2} label="Webhook payload" onClick={() => setWebhookTask(t)} />
+                        <IconButton icon={Pencil} label="Edit" onClick={() => setEditingTask(t)} />
+                        <IconButton icon={Trash2} label="Delete" tone="danger" onClick={() => { setDeleteError(''); setDeleting(t) }} />
+                      </div>
+                    </Td>
+                  </Tr>
+                )
+              })}
+            </tbody>
+          </Table>
         )}
-      </section>
-    </div>
+      </Card>
 
-    {webhookTask && (
-      <WebhookModal task={webhookTask} onClose={() => setWebhookTask(null)} />
-    )}
-    {showAddModal && (
-      <AddTaskModal
-        devices={devices}
-        onClose={() => setShowAddModal(false)}
-        onSuccess={() => load(deviceFilter, page)}
-      />
-    )}
-    </>
+      {!loading && paginated.total > 0 && (
+        <Pagination page={paginated.page} pages={paginated.pages} total={paginated.total} pageSize={LIMIT} noun="tasks" onPage={setPage} />
+      )}
+
+      {webhookTask && <WebhookModal task={webhookTask} onClose={() => setWebhookTask(null)} />}
+      {showAddModal && (
+        <TaskFormModal devices={devices} defaultDeviceId={deviceFilter} onClose={() => setShowAddModal(false)} onSuccess={reload} />
+      )}
+      {editingTask && (
+        <TaskFormModal devices={devices} task={editingTask} onClose={() => setEditingTask(null)} onSuccess={reload} />
+      )}
+      {deleting && (
+        <ConfirmDialog
+          title="Delete task"
+          message={
+            <>
+              Stop monitoring <span className="font-mono text-white">{deleting.task}</span> on{' '}
+              <span className="text-white font-medium">{deviceName.get(deleting.device_id) ?? deleting.device_id}</span>? This cannot be undone.
+            </>
+          }
+          busy={deleteBusy}
+          error={deleteError}
+          onConfirm={() => void handleDelete()}
+          onClose={() => setDeleting(null)}
+        />
+      )}
+    </div>
   )
 }

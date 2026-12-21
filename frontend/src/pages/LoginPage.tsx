@@ -18,7 +18,7 @@ export function LoginPage() {
     try {
       await signIn(email, password)
       navigate('/', { replace: true })
-    } catch (err) {
+    } catch {
       setError('Invalid e-mail or password')
     } finally {
       setLoading(false)
@@ -26,7 +26,7 @@ export function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0f1117] flex items-center justify-center px-4">
+    <div className="min-h-screen bg-app flex items-center justify-center px-4">
       <div className="w-full max-w-sm">
         <div className="flex flex-col items-center gap-2 mb-8">
           <div className="bg-blue-500/10 p-3 rounded-xl">
@@ -36,9 +36,9 @@ export function LoginPage() {
           <p className="text-gray-500 text-sm">Sign in to continue</p>
         </div>
 
-        <form onSubmit={handleSubmit} className="bg-[#1a1f2e] border border-[#2a3040] rounded-xl p-6 flex flex-col gap-4">
+        <form onSubmit={handleSubmit} className="bg-surface border border-line rounded-2xl p-6 shadow-2xl shadow-black/40 flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <label className="text-gray-400 text-xs">E-mail</label>
+            <label className="text-gray-300 text-xs font-medium">E-mail</label>
             <input
               type="email"
               autoFocus
@@ -46,12 +46,12 @@ export function LoginPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
-              className="bg-gray-900 border border-gray-600 text-gray-200 text-sm rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 placeholder-gray-600"
+              className="bg-field border border-line hover:border-line-strong text-gray-200 text-sm rounded-lg px-3 py-2 transition-colors focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/25 placeholder-gray-600"
             />
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label className="text-gray-400 text-xs">Password</label>
+            <label className="text-gray-300 text-xs font-medium">Password</label>
             <div className="relative">
               <input
                 type={showPassword ? 'text' : 'password'}
@@ -59,7 +59,7 @@ export function LoginPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
-                className="w-full bg-gray-900 border border-gray-600 text-gray-200 text-sm rounded-md px-3 py-2 pr-9 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full bg-field border border-line hover:border-line-strong text-gray-200 text-sm rounded-lg px-3 py-2 transition-colors focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/25 pr-9"
               />
               <button
                 type="button"
@@ -76,7 +76,7 @@ export function LoginPage() {
           <button
             type="submit"
             disabled={loading}
-            className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium rounded-md px-4 py-2 transition-colors mt-1"
+            className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg px-4 py-2.5 transition-colors mt-1"
           >
             {loading ? 'Signing in…' : 'Sign in'}
           </button>

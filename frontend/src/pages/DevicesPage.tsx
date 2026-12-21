@@ -1,103 +1,79 @@
-import { useEffect, useState, useCallback } from 'react'
-import { Plus, Bell, BellOff } from 'lucide-react'
-import { fetchDevicesPaginated, updateDevice, deleteDevice } from '../services/api'
+import { useEffect, useState, useCallback, useMemo } from 'react'
+import { Link } from 'react-router-dom'
+import { Plus, Pencil, Trash2, Check, X, Monitor } from 'lucide-react'
+import { fetchDevicesPaginated, fetchStatus, updateDevice, deleteDevice } from '../services/api'
 import { useLastUpdated } from '../context/LastUpdatedContext'
 import { TableSkeleton } from '../components/Skeleton'
 import { AddDeviceModal } from '../components/AddDeviceModal'
-import type { Device, PaginatedDevices } from '../types'
+import {
+  Button, Card, ConfirmDialog, EmptyState, IconButton, Input, PageHeader, Pagination, StatusDot, Table, Td, Th, Toggle, Tr,
+} from '../components/ui'
+import { timeAgo, formatDate, formatDateTime } from '../lib/time'
+import type { Health } from '../lib/status'
+import type { Device, PaginatedDevices, StatusEntry } from '../types'
 
 const LIMIT = 10
 
-function Pagination({
-  page,
-  pages,
-  total,
-  onPage,
-}: {
-  page: number
-  pages: number
-  total: number
-  onPage: (p: number) => void
-}) {
-  const from = total === 0 ? 0 : (page - 1) * LIMIT + 1
-  const to = Math.min(page * LIMIT, total)
+interface DeviceSummary {
+  counts: Record<Health, number>
+  lastEvent: string | null
+}
 
-  const nums: (number | '...')[] = []
-  if (pages <= 7) {
-    for (let i = 1; i <= pages; i++) nums.push(i)
-  } else {
-    nums.push(1)
-    if (page > 3) nums.push('...')
-    for (let i = Math.max(2, page - 1); i <= Math.min(pages - 1, page + 1); i++) nums.push(i)
-    if (page < pages - 2) nums.push('...')
-    nums.push(pages)
+function summarize(status: StatusEntry[]): Map<string, DeviceSummary> {
+  const map = new Map<string, DeviceSummary>()
+  for (const e of status) {
+    const s = map.get(e.device_id) ?? { counts: { healthy: 0, warning: 0, critical: 0 }, lastEvent: null }
+    s.counts[e.status]++
+    if (!s.lastEvent || e.last_event.timestamp > s.lastEvent) s.lastEvent = e.last_event.timestamp
+    map.set(e.device_id, s)
   }
+  return map
+}
 
+function HealthSummary({ summary }: { summary?: DeviceSummary }) {
+  if (!summary) return <span className="text-gray-600 text-xs">No tasks</span>
+  const items = (['critical', 'warning', 'healthy'] as Health[]).filter((s) => summary.counts[s] > 0)
   return (
-    <div className="flex items-center justify-between flex-wrap gap-3 px-1">
-      <span className="text-gray-500 text-xs">
-        {total === 0 ? '0 devices' : `${from}–${to} of ${total} devices`}
-      </span>
-      {pages > 1 && (
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => onPage(page - 1)}
-            disabled={page <= 1}
-            className="px-2 py-1 text-xs rounded text-gray-400 hover:text-white hover:bg-gray-700 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-          >
-            ←
-          </button>
-          {nums.map((p, i) =>
-            p === '...' ? (
-              <span key={`e${i}`} className="px-1 text-gray-600 text-xs">…</span>
-            ) : (
-              <button
-                key={p}
-                onClick={() => onPage(p)}
-                className={`w-7 h-7 text-xs rounded transition-colors ${
-                  p === page
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-gray-400 hover:text-white hover:bg-gray-700'
-                }`}
-              >
-                {p}
-              </button>
-            )
-          )}
-          <button
-            onClick={() => onPage(page + 1)}
-            disabled={page >= pages}
-            className="px-2 py-1 text-xs rounded text-gray-400 hover:text-white hover:bg-gray-700 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-          >
-            →
-          </button>
-        </div>
-      )}
+    <div className="flex items-center gap-3">
+      {items.map((s) => (
+        <span key={s} className="flex items-center gap-1.5 text-xs text-gray-300 tabular-nums" title={`${summary.counts[s]} ${s}`}>
+          <StatusDot status={s} />
+          {summary.counts[s]}
+        </span>
+      ))}
     </div>
   )
 }
 
 export function DevicesPage() {
   const [paginated, setPaginated] = useState<PaginatedDevices>({ data: [], total: 0, page: 1, pages: 1 })
+  const [status, setStatus] = useState<StatusEntry[]>([])
   const [page, setPage] = useState(1)
   const [showAddModal, setShowAddModal] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editName, setEditName] = useState('')
   const [editError, setEditError] = useState('')
-  const [confirmingId, setConfirmingId] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState<Device | null>(null)
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   const [loading, setLoading] = useState(true)
-  const { setRefresh } = useLastUpdated()
+  const { setRefresh, setLastUpdated } = useLastUpdated()
 
   const load = useCallback(async (p: number) => {
     try {
-      setPaginated(await fetchDevicesPaginated(p, LIMIT))
+      const [devs, st] = await Promise.all([fetchDevicesPaginated(p, LIMIT), fetchStatus()])
+      setPaginated(devs)
+      setStatus(st)
+      setLastUpdated(new Date())
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [setLastUpdated])
 
-  useEffect(() => { load(page) }, [load, page])
+  useEffect(() => { void load(page) }, [load, page])
   useEffect(() => { setRefresh(() => load(page)) }, [setRefresh, load, page])
+
+  const summaries = useMemo(() => summarize(status), [status])
 
   const startEdit = (device: Device) => {
     setEditingId(device.id)
@@ -105,18 +81,11 @@ export function DevicesPage() {
     setEditError('')
   }
 
-  const cancelEdit = () => {
-    setEditingId(null)
-    setEditError('')
-  }
-
-  const handleDeleteConfirm = async (id: string) => {
-    await deleteDevice(id)
-    setConfirmingId(null)
-    await load(page)
-  }
-
   const saveEdit = async (id: string) => {
+    if (!editName.trim()) {
+      setEditError('Name is required')
+      return
+    }
     setEditError('')
     try {
       await updateDevice(id, { name: editName.trim() })
@@ -124,6 +93,21 @@ export function DevicesPage() {
       await load(page)
     } catch (err) {
       setEditError(err instanceof Error ? err.message : 'Failed to save')
+    }
+  }
+
+  const handleDelete = async () => {
+    if (!deleting) return
+    setDeleteBusy(true)
+    setDeleteError('')
+    try {
+      await deleteDevice(deleting.id)
+      setDeleting(null)
+      await load(page)
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Failed to delete')
+    } finally {
+      setDeleteBusy(false)
     }
   }
 
@@ -140,168 +124,128 @@ export function DevicesPage() {
     }
   }
 
-  const inputCls = 'bg-gray-900 border border-gray-600 text-gray-200 text-xs rounded px-2 py-1 w-full focus:outline-none focus:ring-1 focus:ring-indigo-500 placeholder-gray-600'
   const devices = paginated.data
 
   return (
-    <>
-    <div className="max-w-3xl mx-auto px-4 py-8 flex flex-col gap-8">
-      <section>
-        <div className="flex items-center justify-between mb-4">
-          <h1 className="text-white text-2xl font-bold">Devices</h1>
-          <button
-            onClick={() => setShowAddModal(true)}
-            className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium rounded-md px-3 py-2 transition-colors"
-          >
-            <Plus size={15} />
-            Add Device
-          </button>
-        </div>
+    <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-6 flex flex-col gap-5">
+      <PageHeader
+        title="Devices"
+        description="Machines that report backup events through the webhook."
+        actions={<Button icon={Plus} onClick={() => setShowAddModal(true)}>Add device</Button>}
+      />
+
+      <Card className="overflow-hidden">
         {loading ? (
-          <TableSkeleton cols={4} />
-        ) : devices.length === 0 && paginated.total === 0 ? (
-          <p className="text-gray-500 text-sm">No devices registered.</p>
+          <TableSkeleton cols={5} />
+        ) : paginated.total === 0 ? (
+          <EmptyState
+            icon={Monitor}
+            title="No devices yet"
+            description="Devices are created automatically when their first webhook arrives, or you can register one now."
+            action={<Button icon={Plus} size="sm" onClick={() => setShowAddModal(true)}>Add device</Button>}
+          />
         ) : (
-          <>
-            <div className="overflow-hidden rounded-xl border border-gray-700 mb-3">
-              <table className="w-full text-sm text-left text-gray-300">
-                <thead className="bg-gray-800 text-gray-400 text-xs uppercase">
-                  <tr>
-                    <th className="px-4 py-3">ID</th>
-                    <th className="px-4 py-3">Name</th>
-                    <th className="px-4 py-3">Registered</th>
-                    <th className="px-4 py-3">Alerts</th>
-                    <th className="px-4 py-3"></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {devices.map((d, i) =>
-                    editingId === d.id ? (
-                      <tr key={d.id} className="bg-gray-700/60">
-                        <td className="px-4 py-2 font-mono text-indigo-400 text-xs">{d.id}</td>
-                        <td className="px-3 py-2">
-                          <input
+          <Table>
+            <thead>
+              <tr>
+                <Th>Device</Th>
+                <Th>Tasks</Th>
+                <Th>Last event</Th>
+                <Th className="hidden sm:table-cell">Registered</Th>
+                <Th>Alerts</Th>
+                <Th className="w-24"><span className="sr-only">Actions</span></Th>
+              </tr>
+            </thead>
+            <tbody>
+              {devices.map((d) => {
+                const summary = summaries.get(d.id)
+                const isEditing = editingId === d.id
+                return (
+                  <Tr key={d.id} className={isEditing ? 'bg-surface-2/60' : undefined}>
+                    <Td>
+                      {isEditing ? (
+                        <div className="flex flex-col gap-1 max-w-xs">
+                          <Input
                             autoFocus
                             value={editName}
                             onChange={(e) => setEditName(e.target.value)}
                             onKeyDown={(e) => {
-                              if (e.key === 'Enter') saveEdit(d.id)
-                              if (e.key === 'Escape') cancelEdit()
+                              if (e.key === 'Enter') void saveEdit(d.id)
+                              if (e.key === 'Escape') setEditingId(null)
                             }}
-                            className={inputCls}
+                            toolbar
+                            className="w-full"
+                            aria-label="Device name"
                           />
-                        </td>
-                        <td className="px-4 py-2 text-gray-500 text-xs">
-                          {new Date(d.created_at).toLocaleDateString()}
-                        </td>
-                        <td className="px-4 py-2">
-                          <button
-                            onClick={() => toggleNotifications(d)}
-                            title={(d.notifications_enabled ?? true) ? 'Alerts on — click to mute' : 'Alerts muted — click to enable'}
-                            className={`transition-colors ${(d.notifications_enabled ?? true) ? 'text-indigo-400 hover:text-indigo-300' : 'text-gray-600 hover:text-gray-400'}`}
-                          >
-                            {(d.notifications_enabled ?? true) ? <Bell size={15} /> : <BellOff size={15} />}
-                          </button>
-                        </td>
-                        <td className="px-3 py-2">
-                          <div className="flex flex-col gap-1">
-                            <div className="flex gap-2">
-                              <button
-                                onClick={() => saveEdit(d.id)}
-                                className="text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-2 py-1 rounded transition-colors"
-                              >
-                                Save
-                              </button>
-                              <button
-                                onClick={cancelEdit}
-                                className="text-xs text-gray-400 hover:text-gray-200 px-2 py-1 rounded transition-colors"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                            {editError && <span className="text-red-400 text-xs">{editError}</span>}
-                          </div>
-                        </td>
-                      </tr>
-                    ) : confirmingId === d.id ? (
-                      <tr key={d.id} className="bg-red-950/40">
-                        <td colSpan={5} className="px-4 py-3">
-                          <div className="flex items-center justify-between gap-4">
-                            <span className="text-red-300 text-xs">
-                              Delete device <span className="font-mono text-red-200">{d.id}</span>? This cannot be undone.
-                            </span>
-                            <div className="flex gap-2 shrink-0">
-                              <button
-                                onClick={() => handleDeleteConfirm(d.id)}
-                                className="text-xs bg-red-600 hover:bg-red-500 text-white px-2 py-1 rounded transition-colors"
-                              >
-                                Delete
-                              </button>
-                              <button
-                                onClick={() => setConfirmingId(null)}
-                                className="text-xs text-gray-400 hover:text-gray-200 px-2 py-1 rounded transition-colors"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    ) : (
-                      <tr key={d.id} className={i % 2 === 0 ? 'bg-gray-900' : 'bg-gray-800/50'}>
-                        <td className="px-4 py-3 font-mono text-indigo-400 text-xs">{d.id}</td>
-                        <td className="px-4 py-3">{d.name}</td>
-                        <td className="px-4 py-3 text-gray-500 text-xs">
-                          {new Date(d.created_at).toLocaleDateString()}
-                        </td>
-                        <td className="px-4 py-3">
-                          <button
-                            onClick={() => toggleNotifications(d)}
-                            title={(d.notifications_enabled ?? true) ? 'Alerts on — click to mute' : 'Alerts muted — click to enable'}
-                            className={`transition-colors ${(d.notifications_enabled ?? true) ? 'text-indigo-400 hover:text-indigo-300' : 'text-gray-600 hover:text-gray-400'}`}
-                          >
-                            {(d.notifications_enabled ?? true) ? <Bell size={15} /> : <BellOff size={15} />}
-                          </button>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex gap-3">
-                            <button
-                              onClick={() => startEdit(d)}
-                              className="text-xs text-indigo-400 hover:text-indigo-300 transition-colors"
-                            >
-                              Edit
-                            </button>
-                            <button
-                              onClick={() => setConfirmingId(d.id)}
-                              className="text-xs text-red-500 hover:text-red-400 transition-colors"
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    )
-                  )}
-                </tbody>
-              </table>
-            </div>
-            <Pagination
-              page={paginated.page}
-              pages={paginated.pages}
-              total={paginated.total}
-              onPage={setPage}
-            />
-          </>
+                          {editError && <span className="text-red-400 text-xs">{editError}</span>}
+                        </div>
+                      ) : (
+                        <Link to={`/?device=${encodeURIComponent(d.id)}`} className="group block" title="Open in dashboard">
+                          <div className="text-white font-medium group-hover:text-blue-300 transition-colors">{d.name || d.id}</div>
+                          <div className="text-gray-500 text-xs font-mono">{d.id}</div>
+                        </Link>
+                      )}
+                    </Td>
+                    <Td><HealthSummary summary={summary} /></Td>
+                    <Td className="text-xs text-gray-400 tabular-nums whitespace-nowrap">
+                      {summary?.lastEvent ? (
+                        <span title={formatDateTime(summary.lastEvent)}>{timeAgo(summary.lastEvent)}</span>
+                      ) : (
+                        <span className="text-gray-600">—</span>
+                      )}
+                    </Td>
+                    <Td className="hidden sm:table-cell text-xs text-gray-500 whitespace-nowrap">{formatDate(d.created_at)}</Td>
+                    <Td>
+                      <Toggle
+                        checked={d.notifications_enabled ?? true}
+                        onChange={() => void toggleNotifications(d)}
+                        label={(d.notifications_enabled ?? true) ? 'Alerts on — click to mute' : 'Alerts muted — click to enable'}
+                      />
+                    </Td>
+                    <Td>
+                      <div className="flex justify-end gap-0.5">
+                        {isEditing ? (
+                          <>
+                            <IconButton icon={Check} label="Save" onClick={() => void saveEdit(d.id)} className="text-green-400" />
+                            <IconButton icon={X} label="Cancel" onClick={() => setEditingId(null)} />
+                          </>
+                        ) : (
+                          <>
+                            <IconButton icon={Pencil} label="Rename" onClick={() => startEdit(d)} />
+                            <IconButton icon={Trash2} label="Delete" tone="danger" onClick={() => { setDeleteError(''); setDeleting(d) }} />
+                          </>
+                        )}
+                      </div>
+                    </Td>
+                  </Tr>
+                )
+              })}
+            </tbody>
+          </Table>
         )}
-      </section>
-    </div>
+      </Card>
 
-    {showAddModal && (
-      <AddDeviceModal
-        onClose={() => setShowAddModal(false)}
-        onSuccess={() => load(page)}
-      />
-    )}
-    </>
+      {!loading && paginated.total > 0 && (
+        <Pagination page={paginated.page} pages={paginated.pages} total={paginated.total} pageSize={LIMIT} noun="devices" onPage={setPage} />
+      )}
+
+      {showAddModal && <AddDeviceModal onClose={() => setShowAddModal(false)} onSuccess={() => void load(page)} />}
+
+      {deleting && (
+        <ConfirmDialog
+          title="Delete device"
+          message={
+            <>
+              Delete <span className="text-white font-medium">{deleting.name || deleting.id}</span>{' '}
+              (<span className="font-mono text-gray-400">{deleting.id}</span>)? This cannot be undone.
+            </>
+          }
+          busy={deleteBusy}
+          error={deleteError}
+          onConfirm={() => void handleDelete()}
+          onClose={() => setDeleting(null)}
+        />
+      )}
+    </div>
   )
 }
