@@ -1,4 +1,4 @@
-import { onAuthStateChanged, signInWithEmailAndPassword, signOut, updatePassword, EmailAuthProvider, reauthenticateWithCredential } from 'firebase/auth'
+import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth'
 import type { User } from 'firebase/auth'
 import { auth } from './firebase'
 
@@ -17,11 +17,4 @@ export function waitForAuth(): Promise<User | null> {
       resolve(u)
     })
   })
-}
-
-export async function changePassword(currentPassword: string, newPassword: string) {
-  const user = auth.currentUser
-  if (!user?.email) throw new Error('Not signed in')
-  await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, currentPassword))
-  await updatePassword(user, newPassword)
 }

@@ -1,97 +1,107 @@
-import { useEffect, useState, useCallback } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useState, useCallback, useMemo } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
-  Monitor, ListChecks, CheckCircle, AlertTriangle, XCircle, Clock,
-  Grid2x2, List, Plus,
+  Monitor, ListChecks, CheckCircle2, AlertTriangle, CircleX, Clock, LayoutGrid, List, Plus, SearchX, AlertCircle,
+  Search, Funnel, X,
 } from 'lucide-react'
 import { fetchStatus, fetchDevices, fetchEvents } from '../services/api'
 import { useLastUpdated } from '../context/LastUpdatedContext'
-import { StatusCard } from '../components/StatusCard'
+import { usePolling } from '../hooks/usePolling'
+import { StatusCard, StatusRow, StatusListHeader } from '../components/StatusCard'
 import { StatCard } from '../components/StatCard'
 import { DonutChart } from '../components/DonutChart'
 import { BarChart } from '../components/BarChart'
 import { RecentEventsList } from '../components/RecentEventsList'
-import { StatusCardSkeleton } from '../components/Skeleton'
+import { StatusCardSkeleton, StatCardSkeleton } from '../components/Skeleton'
+import { TaskFormModal } from '../components/TaskFormModal'
+import { MultiSelect } from '../components/Popover'
+import { Button, Card, EmptyState, Pagination } from '../components/ui'
+import { SEVERITY, STATUS_STYLE, sumHistory } from '../lib/status'
+import type { Health } from '../lib/status'
+import { timeAgo, formatDateTime } from '../lib/time'
 import type { StatusEntry, Device, BackupEvent } from '../types'
 
 type ViewMode = 'grid' | 'list'
 
 const PAGE_SIZE = 12
+const VIEW_KEY = 'bm.dashboard.view'
+const HEALTH_VALUES: Health[] = ['healthy', 'warning', 'critical']
+const OFFLINE_AFTER_MS = 72 * 60 * 60 * 1000
 
-function CardsPagination({ page, pages, total, onPage }: { page: number; pages: number; total: number; onPage: (p: number) => void }) {
-  if (pages <= 1) return null
-  const from = (page - 1) * PAGE_SIZE + 1
-  const to = Math.min(page * PAGE_SIZE, total)
-  return (
-    <div className="flex items-center justify-between">
-      <span className="text-gray-500 text-xs">{from}–{to} of {total} tasks</span>
-      <div className="flex items-center gap-1">
-        <button
-          onClick={() => onPage(page - 1)}
-          disabled={page <= 1}
-          className="px-2 py-1 text-xs rounded text-gray-400 hover:text-white hover:bg-[#2a3040] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-        >
-          ←
-        </button>
-        {Array.from({ length: pages }, (_, i) => i + 1).map((p) => (
-          <button
-            key={p}
-            onClick={() => onPage(p)}
-            className={`w-7 h-7 text-xs rounded transition-colors ${
-              p === page ? 'bg-blue-600 text-white' : 'text-gray-400 hover:text-white hover:bg-[#2a3040]'
-            }`}
-          >
-            {p}
-          </button>
-        ))}
-        <button
-          onClick={() => onPage(page + 1)}
-          disabled={page >= pages}
-          className="px-2 py-1 text-xs rounded text-gray-400 hover:text-white hover:bg-[#2a3040] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-        >
-          →
-        </button>
-      </div>
-    </div>
-  )
-}
-
-function timeAgoShort(timestamp: string): string {
-  const diff = Date.now() - new Date(timestamp).getTime()
-  const minutes = Math.floor(diff / 60000)
-  if (minutes < 1) return 'just now'
-  if (minutes < 60) return `${minutes}m ago`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
-  return `${Math.floor(hours / 24)}d ago`
-}
+const splitParam = (v: string | null) => (v ? v.split(',').filter(Boolean) : [])
 
 export function Dashboard() {
   const [statusList, setStatusList] = useState<StatusEntry[]>([])
   const [devices, setDevices] = useState<Device[]>([])
   const [events, setEvents] = useState<BackupEvent[]>([])
-  const [filterDevice, setFilterDevice] = useState('')
-  const [filterStatus, setFilterStatus] = useState('')
-  const [viewMode, setViewMode] = useState<ViewMode>('grid')
-  const [cardsPage, setCardsPage] = useState(1)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [showAddTask, setShowAddTask] = useState(false)
+  // Reference time for "offline" calculations, refreshed on every load (keeps render pure).
+  const [now, setNow] = useState(0)
   const { setLastUpdated, setRefresh } = useLastUpdated()
+
+  // Filters live in the URL so they survive reloads and can be shared/bookmarked.
+  const [params, setParams] = useSearchParams()
+  const filterDevices = splitParam(params.get('device'))
+  const filterStatuses = splitParam(params.get('status')).filter((s): s is Health => HEALTH_VALUES.includes(s as Health))
+  const query = params.get('q') ?? ''
+  const page = Math.max(1, Number(params.get('page')) || 1)
+  const [viewMode, setViewModeState] = useState<ViewMode>(() => (localStorage.getItem(VIEW_KEY) as ViewMode | null) ?? 'grid')
+
+  const setViewMode = (v: ViewMode) => {
+    setViewModeState(v)
+    localStorage.setItem(VIEW_KEY, v)
+  }
+
+  const updateParams = useCallback(
+    (patch: Record<string, string | null>) => {
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          for (const [k, v] of Object.entries(patch)) {
+            if (v) next.set(k, v)
+            else next.delete(k)
+          }
+          if (!('page' in patch)) next.delete('page')
+          return next
+        },
+        { replace: true },
+      )
+    },
+    [setParams],
+  )
+
+  const setFilterDevices = (v: string[]) => updateParams({ device: v.join(',') || null })
+  const setFilterStatuses = (v: Health[]) => updateParams({ status: v.join(',') || null })
+  const toggleStatus = (s: Health) =>
+    setFilterStatuses(filterStatuses.length === 1 && filterStatuses[0] === s ? [] : [s])
+  const toggleDevice = (id: string) =>
+    setFilterDevices(filterDevices.length === 1 && filterDevices[0] === id ? [] : [id])
+  const setPage = (p: number) => updateParams({ page: p > 1 ? String(p) : null })
+  const clearFilters = () => updateParams({ device: null, status: null, q: null })
+
+  const deviceParam = params.get('device') ?? ''
+  const singleDevice = deviceParam && !deviceParam.includes(',') ? deviceParam : ''
 
   const refreshAll = useCallback(async () => {
     try {
       const [statusData, devicesData, eventsData] = await Promise.all([
         fetchStatus(),
         fetchDevices(),
-        fetchEvents(),
+        fetchEvents({ limit: singleDevice ? 10 : 40, device_id: singleDevice || undefined }),
       ])
       setStatusList(statusData)
       setDevices(devicesData)
       setEvents(eventsData.data ?? [])
+      setNow(Date.now())
       setLastUpdated(new Date())
+      setError('')
     } catch (err) {
       console.error('Failed to fetch status', err)
+      setError(err instanceof Error ? err.message : 'Failed to load data')
     }
-  }, [setLastUpdated])
+  }, [setLastUpdated, singleDevice])
 
   useEffect(() => {
     const init = async () => {
@@ -101,218 +111,265 @@ export function Dashboard() {
         setLoading(false)
       }
     }
-    init()
+    void init()
   }, [refreshAll])
 
   useEffect(() => {
     setRefresh(refreshAll)
   }, [setRefresh, refreshAll])
 
-  const healthy = statusList.filter((e) => e.status === 'healthy').length
-  const warnings = statusList.filter((e) => e.status === 'warning').length
-  const criticals = statusList.filter((e) => e.status === 'critical').length
-  const total = statusList.length
-  const healthPct = total ? Math.round((healthy / total) * 100) : 0
-  const warnPct = total ? Math.round((warnings / total) * 100) : 0
-  const critPct = total ? Math.round((criticals / total) * 100) : 0
-  const uniqueDeviceIds = new Set(statusList.map((e) => e.device_id))
+  usePolling(refreshAll, 60_000)
 
-  const latestEvent = [...events].sort(
-    (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
-  )[0]
+  const deviceNameMap = useMemo(() => Object.fromEntries(devices.map((d) => [d.id, d.name || d.id])), [devices])
+  const nameOf = (id: string) => deviceNameMap[id] ?? id
 
-  const deviceNameMap = Object.fromEntries(devices.map((d) => [d.id, d.name || d.id]))
+  // Stats follow the device filter (but not the status filter, so the counts stay meaningful).
+  const scoped = filterDevices.length ? statusList.filter((e) => filterDevices.includes(e.device_id)) : statusList
+  const scopedDevices = filterDevices.length ? devices.filter((d) => filterDevices.includes(d.id)) : devices
 
-  const perDeviceData = devices.map((d) => ({
-    name: d.name || d.id,
-    healthy: statusList.filter((e) => e.device_id === d.id && e.status === 'healthy').length,
-    warning: statusList.filter((e) => e.device_id === d.id && e.status === 'warning').length,
-    critical: statusList.filter((e) => e.device_id === d.id && e.status === 'critical').length,
-  }))
+  const byStatus = (s: Health) => scoped.filter((e) => e.status === s)
+  const healthy = byStatus('healthy')
+  const warnings = byStatus('warning')
+  const criticals = byStatus('critical')
+  const total = scoped.length
+  const pct = (n: number) => (total ? `${Math.round((n / total) * 100)}%` : '—')
 
-  const filtered = statusList.filter((entry) => {
-    if (filterDevice && entry.device_id !== filterDevice) return false
-    if (filterStatus && entry.status !== filterStatus) return false
-    return true
+  // Device health: offline = no event in 72h; healthy = online and every task healthy.
+  const lastEventOf = (id: string) =>
+    statusList.filter((e) => e.device_id === id).reduce<string | null>((a, e) => (!a || e.last_event.timestamp > a ? e.last_event.timestamp : a), null)
+  const online = scopedDevices.filter((d) => {
+    const last = lastEventOf(d.id)
+    return last && now - new Date(last).getTime() < OFFLINE_AFTER_MS
+  })
+  const healthyDevices = online.filter((d) => statusList.filter((e) => e.device_id === d.id).every((e) => e.status === 'healthy'))
+  const offline = scopedDevices.length - online.length
+
+  const scheduled = scoped.filter((e) => e.task_config?.cron).length
+
+  const latest = scoped.reduce<StatusEntry | null>((acc, e) => (!acc || e.last_event.timestamp > acc.last_event.timestamp ? e : acc), null)
+
+  const perDeviceData = devices.map((d) => {
+    const entries = statusList.filter((e) => e.device_id === d.id)
+    return {
+      id: d.id,
+      name: d.name || d.id,
+      healthy: entries.filter((e) => e.status === 'healthy').length,
+      warning: entries.filter((e) => e.status === 'warning').length,
+      critical: entries.filter((e) => e.status === 'critical').length,
+    }
   })
 
+  const q = query.trim().toLowerCase()
+  const filtered = scoped
+    .filter((e) => !filterStatuses.length || filterStatuses.includes(e.status))
+    .filter((e) => !q || e.task.toLowerCase().includes(q) || nameOf(e.device_id).toLowerCase().includes(q) || e.device_id.toLowerCase().includes(q))
+    .sort(
+      (a, b) =>
+        SEVERITY[a.status] - SEVERITY[b.status] ||
+        nameOf(a.device_id).localeCompare(nameOf(b.device_id)) ||
+        a.task.localeCompare(b.task),
+    )
+
   const cardPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
-  const safePage = Math.min(cardsPage, cardPages)
+  const safePage = Math.min(page, cardPages)
   const pageSlice = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
   const isLastPage = safePage === cardPages
+  const hasFilters = !!(filterDevices.length || filterStatuses.length || q)
+  const recentEvents = filterDevices.length ? events.filter((e) => filterDevices.includes(e.device_id)) : events
 
-  const handleFilterChange = (setter: (v: string) => void) => (e: React.ChangeEvent<HTMLSelectElement>) => {
-    setter(e.target.value)
-    setCardsPage(1)
-  }
-
-  const selectCls =
-    'bg-[#1a1f2e] border border-[#2a3040] text-gray-200 text-sm rounded-md px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500'
+  const segBtn = (active: boolean) =>
+    `flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm transition-colors ${
+      active ? 'bg-line text-white shadow-sm' : 'text-gray-400 hover:text-white'
+    }`
 
   return (
-    <div className="max-w-7xl mx-auto px-6 py-8 flex flex-col gap-8">
-      {/* Header */}
-      <div>
-        <h1 className="text-white text-2xl font-bold">Backup Overview</h1>
-        <p className="text-gray-500 text-sm mt-1">
-          Health status of all backups across devices and tasks
-        </p>
-      </div>
-
-      {/* Filters + view toggle */}
+    <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-6 flex flex-col gap-5">
+      {/* Toolbar */}
       <div className="flex items-center gap-3 flex-wrap">
-        <select
-          value={filterDevice}
-          onChange={handleFilterChange(setFilterDevice)}
-          className={selectCls}
-        >
-          <option value="">All devices</option>
-          {devices.map((d) => (
-            <option key={d.id} value={d.id}>
-              {d.name || d.id}
-            </option>
-          ))}
-        </select>
-        <select
-          value={filterStatus}
-          onChange={handleFilterChange(setFilterStatus)}
-          className={selectCls}
-        >
-          <option value="">All statuses</option>
-          <option value="healthy">Healthy</option>
-          <option value="warning">Warning</option>
-          <option value="critical">Critical</option>
-        </select>
-        <div className="ml-auto flex gap-1">
-          <button
-            onClick={() => setViewMode('grid')}
-            className={`p-2 rounded-md transition-colors ${
-              viewMode === 'grid'
-                ? 'bg-blue-600 text-white'
-                : 'text-gray-400 hover:bg-[#2a3040] hover:text-white'
-            }`}
-          >
-            <Grid2x2 size={16} />
-          </button>
-          <button
-            onClick={() => setViewMode('list')}
-            className={`p-2 rounded-md transition-colors ${
-              viewMode === 'list'
-                ? 'bg-blue-600 text-white'
-                : 'text-gray-400 hover:bg-[#2a3040] hover:text-white'
-            }`}
-          >
-            <List size={16} />
-          </button>
+        <MultiSelect
+          icon={Monitor}
+          label="devices"
+          allLabel="All Devices"
+          options={devices.map((d) => ({ value: d.id, label: d.name || d.id }))}
+          selected={filterDevices}
+          onChange={setFilterDevices}
+        />
+        <MultiSelect
+          icon={Funnel}
+          label="statuses"
+          allLabel="All Statuses"
+          options={HEALTH_VALUES.map((s) => ({ value: s, label: STATUS_STYLE[s].label, dot: STATUS_STYLE[s].dot }))}
+          selected={filterStatuses}
+          onChange={setFilterStatuses}
+        />
+        {hasFilters && (
+          <Button variant="ghost" size="sm" icon={X} onClick={clearFilters}>Clear</Button>
+        )}
+
+        <div className="flex items-center gap-3 flex-wrap ml-auto">
+          <div className="relative">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 pointer-events-none" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => updateParams({ q: e.target.value || null })}
+              placeholder="Search tasks or devices..."
+              className="w-64 bg-surface border border-line rounded-lg pl-9 pr-3 py-2 text-sm text-gray-200 placeholder:text-gray-500
+                hover:border-line-strong focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/25 transition-colors"
+            />
+          </div>
+          <Button icon={Plus} onClick={() => setShowAddTask(true)}>Add New Task</Button>
+          <div className="flex items-center gap-2">
+            <span className="text-gray-500 text-sm">View:</span>
+            <div className="flex p-0.5 bg-surface border border-line rounded-lg">
+              <button type="button" className={segBtn(viewMode === 'grid')} onClick={() => setViewMode('grid')} aria-pressed={viewMode === 'grid'}>
+                <LayoutGrid size={14} /> Grid
+              </button>
+              <button type="button" className={segBtn(viewMode === 'list')} onClick={() => setViewMode('list')} aria-pressed={viewMode === 'list'}>
+                <List size={14} /> List
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
+      {error && (
+        <div className="flex items-center gap-2 text-sm text-red-300 bg-red-500/10 border border-red-500/30 rounded-xl px-4 py-3">
+          <AlertCircle size={16} className="shrink-0" />
+          <span className="flex-1">Could not refresh data: {error}</span>
+          <Button variant="ghost" size="sm" onClick={() => void refreshAll()}>Retry</Button>
+        </div>
+      )}
+
       {/* Stat cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-        <StatCard
-          icon={Monitor}
-          label="Devices"
-          value={uniqueDeviceIds.size}
-          sub={`Active: ${uniqueDeviceIds.size}`}
-          iconColor="text-blue-400"
-          iconBg="bg-blue-500/10"
-        />
-        <StatCard
-          icon={ListChecks}
-          label="Tasks"
-          value={total}
-          sub="Monitored"
-          iconColor="text-blue-400"
-          iconBg="bg-blue-500/10"
-        />
-        <StatCard
-          icon={CheckCircle}
-          label="Healthy"
-          value={healthy}
-          sub={`${healthPct}%`}
-          iconColor="text-green-400"
-          iconBg="bg-green-500/10"
-        />
-        <StatCard
-          icon={AlertTriangle}
-          label="Warning"
-          value={warnings}
-          sub={`${warnPct}%`}
-          iconColor="text-yellow-400"
-          iconBg="bg-yellow-500/10"
-        />
-        <StatCard
-          icon={XCircle}
-          label="Critical"
-          value={criticals}
-          sub={`${critPct}%`}
-          iconColor="text-red-400"
-          iconBg="bg-red-500/10"
-        />
-        <StatCard
-          icon={Clock}
-          label="Last backup"
-          value={latestEvent ? timeAgoShort(latestEvent.timestamp) : '—'}
-          sub="Most recent"
-          iconColor="text-blue-400"
-          iconBg="bg-blue-500/10"
-        />
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
+        {loading ? (
+          Array.from({ length: 6 }).map((_, i) => <StatCardSkeleton key={i} />)
+        ) : (
+          <>
+            <StatCard
+              icon={Monitor}
+              label="Devices"
+              value={online.length}
+              suffix="Active"
+              sub={
+                <span className="flex items-center gap-3">
+                  <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-green-500" />{healthyDevices.length} Healthy</span>
+                  <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-red-500" />{offline} Offline</span>
+                </span>
+              }
+              title="Offline = no event in the last 72h"
+            />
+            <StatCard
+              icon={ListChecks}
+              label="Tasks"
+              value={total}
+              suffix="Monitored"
+              sub={`${scheduled} cron · ${total - scheduled} webhook only`}
+            />
+            <StatCard
+              icon={CheckCircle2} label="Healthy" value={healthy.length} sub={pct(healthy.length)} tone="healthy" trend={sumHistory(healthy)}
+              onClick={() => toggleStatus('healthy')} active={filterStatuses.length === 1 && filterStatuses[0] === 'healthy'} title="Show only healthy tasks"
+            />
+            <StatCard
+              icon={AlertTriangle} label="Warning" value={warnings.length} sub={pct(warnings.length)} tone="warning" trend={sumHistory(warnings)}
+              onClick={() => toggleStatus('warning')} active={filterStatuses.length === 1 && filterStatuses[0] === 'warning'} title="Show only tasks in warning"
+            />
+            <StatCard
+              icon={CircleX} label="Critical" value={criticals.length} sub={pct(criticals.length)} tone="critical" trend={sumHistory(criticals)}
+              onClick={() => toggleStatus('critical')} active={filterStatuses.length === 1 && filterStatuses[0] === 'critical'} title="Show only critical tasks"
+            />
+            <StatCard
+              icon={Clock}
+              label="Last Backup"
+              value={latest ? timeAgo(latest.last_event.timestamp) : '—'}
+              sub={latest ? `${nameOf(latest.device_id)} - ${latest.task}` : 'No events yet'}
+              title={latest ? formatDateTime(latest.last_event.timestamp) : undefined}
+            />
+          </>
+        )}
       </div>
 
       {/* Cards grid / list */}
       {loading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {Array.from({ length: PAGE_SIZE }).map((_, i) => <StatusCardSkeleton key={i} />)}
+          {Array.from({ length: 8 }).map((_, i) => <StatusCardSkeleton key={i} />)}
         </div>
+      ) : filtered.length === 0 && (hasFilters || statusList.length > 0) ? (
+        <Card>
+          <EmptyState
+            icon={SearchX}
+            title="No tasks match these filters"
+            description="Try another device, status or search term."
+            action={<Button variant="secondary" size="sm" onClick={clearFilters}>Clear filters</Button>}
+          />
+        </Card>
+      ) : statusList.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon={ListChecks}
+            title="Nothing monitored yet"
+            description="Tasks show up here as soon as the first webhook arrives, or you can register one manually."
+            action={<Button icon={Plus} size="sm" onClick={() => setShowAddTask(true)}>Add New Task</Button>}
+          />
+        </Card>
       ) : viewMode === 'grid' ? (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {pageSlice.map((entry) => (
-              <StatusCard
-                key={`${entry.device_id}:${entry.task}`}
-                entry={entry}
-                eventCount={entry.event_count}
-                deviceName={deviceNameMap[entry.device_id]}
-              />
+              <StatusCard key={`${entry.device_id}:${entry.task}`} entry={entry} deviceName={deviceNameMap[entry.device_id]} />
             ))}
             {isLastPage && (
-              <Link
-                to="/tasks"
-                className="bg-[#1a1f2e] border-2 border-dashed border-[#2a3040] rounded-xl p-5
-                  flex flex-col items-center justify-center gap-2 text-gray-500
-                  hover:border-blue-600 hover:text-blue-400 transition-colors min-h-[160px]"
+              <div
+                className="border border-dashed border-line-strong rounded-xl p-5 flex flex-col items-center justify-center gap-1.5
+                  text-gray-300 hover:border-blue-500/60 hover:bg-blue-500/5 transition-colors min-h-[160px]"
               >
-                <Plus size={24} />
-                <span className="text-sm font-medium">Add task</span>
-                <span className="text-xs text-center">Monitor a new backup task</span>
-              </Link>
+                <button type="button" onClick={() => setShowAddTask(true)} className="flex items-center gap-2 text-[15px] font-semibold text-white hover:text-blue-300">
+                  <Plus size={16} /> Add Backup Task
+                </button>
+                <Link to="/webhooks" className="text-xs text-gray-400 hover:text-blue-300">
+                  + Configure Webhook / Device
+                </Link>
+              </div>
             )}
           </div>
-          <CardsPagination page={safePage} pages={cardPages} total={filtered.length} onPage={setCardsPage} />
+          <Pagination page={safePage} pages={cardPages} total={filtered.length} pageSize={PAGE_SIZE} noun="tasks" onPage={setPage} />
         </div>
       ) : (
-        <div className="flex flex-col gap-2">
-          {pageSlice.map((entry) => (
-            <StatusCard
-              key={`${entry.device_id}:${entry.task}`}
-              entry={entry}
-              eventCount={entry.event_count}
-              compact
-            />
-          ))}
-          {filtered.length === 0 && (
-            <p className="text-gray-500 text-sm">No tasks found.</p>
-          )}
-          <CardsPagination page={safePage} pages={cardPages} total={filtered.length} onPage={setCardsPage} />
+        <div className="flex flex-col gap-4">
+          <Card className="overflow-hidden">
+            <StatusListHeader />
+            {pageSlice.map((entry) => (
+              <StatusRow key={`${entry.device_id}:${entry.task}`} entry={entry} deviceName={deviceNameMap[entry.device_id]} />
+            ))}
+          </Card>
+          <Pagination page={safePage} pages={cardPages} total={filtered.length} pageSize={PAGE_SIZE} noun="tasks" onPage={setPage} />
         </div>
       )}
 
       {/* Bottom section */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <DonutChart healthy={healthy} warning={warnings} critical={criticals} />
-        <BarChart data={perDeviceData} />
-        <RecentEventsList events={events} devices={devices} />
-      </div>
+      {!loading && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <DonutChart
+            healthy={healthy.length}
+            warning={warnings.length}
+            critical={criticals.length}
+            onSelect={toggleStatus}
+            active={filterStatuses.length === 1 ? filterStatuses[0] : ''}
+          />
+          <BarChart data={perDeviceData} onSelect={toggleDevice} active={singleDevice} />
+          <RecentEventsList events={recentEvents} devices={devices} />
+        </div>
+      )}
+
+      {showAddTask && (
+        <TaskFormModal
+          devices={devices}
+          defaultDeviceId={singleDevice}
+          onClose={() => setShowAddTask(false)}
+          onSuccess={() => void refreshAll()}
+        />
+      )}
     </div>
   )
 }

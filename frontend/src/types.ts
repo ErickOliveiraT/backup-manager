@@ -61,4 +61,14 @@ export interface StatusEntry {
   event_count: number
   task_config?: Task
   next_expected?: string
+  last_success?: string
+  /** First scheduled run after the last success that already passed (backup overdue since then). */
+  missed_since?: string
+  /** Events per day over the last 14 days, oldest first. Optional: older API versions don't send it. */
+  history?: DailyCount[]
+}
+
+export interface DailyCount {
+  success: number
+  error: number
 }

@@ -1,9 +1,11 @@
 import { CronExpressionParser } from 'cron-parser'
-import type { BackupEvent, Device, Task, StatusEntry } from '../types.js'
+import type { BackupEvent, DailyCount, Device, Task, StatusEntry } from '../types.js'
 
 const HOUR = 60 * 60 * 1000
 const DEFAULT_WARNING_H = 24
 const DEFAULT_CRITICAL_H = 72
+const DAY = 24 * HOUR
+export const HISTORY_DAYS = 14
 
 function nextExpected(cron?: string): string | undefined {
   if (!cron?.trim()) return undefined
@@ -12,6 +14,29 @@ function nextExpected(cron?: string): string | undefined {
   } catch {
     return undefined
   }
+}
+
+/** First cron occurrence after `since`, if it is already in the past. */
+function missedSince(cron: string | undefined, since: string | undefined, now: number): string | undefined {
+  if (!cron?.trim() || !since) return undefined
+  try {
+    const next = CronExpressionParser.parse(cron, { currentDate: new Date(since) }).next().toDate()
+    return next.getTime() < now ? next.toISOString() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Rolling 24h buckets ending now, oldest first. */
+function dailyHistory(events: BackupEvent[], now: number): DailyCount[] {
+  const buckets: DailyCount[] = Array.from({ length: HISTORY_DAYS }, () => ({ success: 0, error: 0 }))
+  for (const e of events) {
+    const age = now - new Date(e.timestamp).getTime()
+    if (age < 0 || age >= HISTORY_DAYS * DAY) continue
+    const idx = HISTORY_DAYS - 1 - Math.floor(age / DAY)
+    buckets[idx][e.status === 'error' ? 'error' : 'success']++
+  }
+  return buckets
 }
 
 export function calculateStatus(events: BackupEvent[], tasks: Task[], devices: Device[]): StatusEntry[] {
@@ -25,6 +50,7 @@ export function calculateStatus(events: BackupEvent[], tasks: Task[], devices: D
   for (const event of events) {
     if (!deviceIds.has(event.device_id)) continue
     const key = `${event.device_id}:${event.task}`
+    if (!taskMap.has(key)) continue
     const group = groups.get(key) ?? []
     group.push(event)
     groups.set(key, group)
@@ -63,7 +89,18 @@ export function calculateStatus(events: BackupEvent[], tasks: Task[], devices: D
       }
     }
 
-    result.push({ device_id, task, last_event: lastEvent, status, event_count: groupEvents.length, task_config: taskConfig, next_expected: nextExpected(taskConfig?.cron) })
+    result.push({
+      device_id,
+      task,
+      last_event: lastEvent,
+      status,
+      event_count: groupEvents.length,
+      task_config: taskConfig,
+      next_expected: nextExpected(taskConfig?.cron),
+      last_success: lastSuccess?.timestamp,
+      missed_since: status === 'healthy' ? undefined : missedSince(taskConfig?.cron, lastSuccess?.timestamp, now),
+      history: dailyHistory(groupEvents, now),
+    })
   }
 
   return result

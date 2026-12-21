@@ -40,4 +40,15 @@ export interface StatusEntry {
   event_count: number
   task_config?: Task
   next_expected?: string
+  /** Timestamp of the most recent successful event. */
+  last_success?: string
+  /** First scheduled run (per cron) after the last success that has already passed, i.e. the backup is overdue since then. */
+  missed_since?: string
+  /** Events per day over the last HISTORY_DAYS days (rolling 24h buckets, oldest first). */
+  history: DailyCount[]
+}
+
+export interface DailyCount {
+  success: number
+  error: number
 }
