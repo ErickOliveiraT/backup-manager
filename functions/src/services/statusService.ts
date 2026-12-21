@@ -25,6 +25,7 @@ export function calculateStatus(events: BackupEvent[], tasks: Task[], devices: D
   for (const event of events) {
     if (!deviceIds.has(event.device_id)) continue
     const key = `${event.device_id}:${event.task}`
+    if (!taskMap.has(key)) continue
     const group = groups.get(key) ?? []
     group.push(event)
     groups.set(key, group)
