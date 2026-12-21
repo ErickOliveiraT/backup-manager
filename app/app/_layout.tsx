@@ -45,7 +45,7 @@ export default function RootLayout() {
   }, [segments]);
 
   if (!checked) {
-    return <View style={{ flex: 1, backgroundColor: colors.bgPrimary }} />;
+    return <View style={{ flex: 1, backgroundColor: colors.app }} />;
   }
 
   return <Slot />;

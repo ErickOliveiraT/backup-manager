@@ -1,82 +1,101 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { colors, statusColor } from '../theme';
-import { StatusBadge } from './StatusBadge';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { CalendarDays, Clock, Hourglass } from 'lucide-react-native';
+import { colors, radius } from '../theme';
+import { STATUS_STYLE, describeCron, thresholdsLabel, trendOf } from '../lib/status';
+import { timeAgo, timeUntilShort } from '../lib/time';
+import { Sparkline } from './Sparkline';
+import { StatusBadge } from './ui';
 import type { StatusEntry } from '../types';
 
-function timeAgo(dateStr: string): string {
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
+interface Props {
+  entry: StatusEntry;
+  deviceName?: string;
+  onPress?: () => void;
 }
 
-function timeUntil(dateStr: string): string {
-  const mins = Math.max(0, Math.floor((new Date(dateStr).getTime() - Date.now()) / 60000));
-  if (mins < 1) return 'now';
-  if (mins < 60) return `in ${mins}m`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `in ${hrs}h`;
-  return `in ${Math.floor(hrs / 24)}d`;
+function hoursSince(iso?: string) {
+  return iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 3_600_000) : null;
 }
 
-export function StatusCard({ entry }: { entry: StatusEntry }) {
-  const color = statusColor[entry.status];
-  const time = entry.last_event?.timestamp ? timeAgo(entry.last_event.timestamp) : '—';
+export function StatusCard({ entry, deviceName, onPress }: Props) {
+  const cron = entry.task_config?.cron;
+  const stale = !cron && entry.status !== 'healthy' ? hoursSince(entry.last_success) : null;
+  const failed = entry.last_event.status === 'error';
+  const st = STATUS_STYLE[entry.status];
 
   return (
-    <View style={[styles.card, { borderLeftColor: color }]}>
+    <Pressable onPress={onPress} android_ripple={{ color: 'rgba(255,255,255,0.06)' }} style={styles.card}>
       <View style={styles.header}>
-        <Text style={styles.device} numberOfLines={1}>{entry.device_id}</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.device} numberOfLines={1}>{deviceName ?? entry.device_id}</Text>
+          <Text style={styles.task} numberOfLines={1}>{entry.task}</Text>
+        </View>
         <StatusBadge status={entry.status} />
       </View>
-      <Text style={styles.task} numberOfLines={1}>{entry.task}</Text>
-      <View style={styles.footer}>
-        <Text style={styles.meta}>{time}</Text>
-        {entry.next_expected && <Text style={styles.meta}>next {timeUntil(entry.next_expected)}</Text>}
-        <Text style={styles.meta}>{entry.event_count} events</Text>
+
+      <View style={styles.middle}>
+        <View style={{ flex: 1, gap: 6 }}>
+          {stale !== null ? (
+            <View style={styles.metaRow}>
+              <Hourglass size={13} color={colors.textMuted} />
+              <Text style={styles.meta}>{entry.last_success ? `Stale backup > ${stale}h` : 'No successful backup yet'}</Text>
+            </View>
+          ) : (
+            <View style={styles.metaRow}>
+              <CalendarDays size={13} color={colors.textMuted} />
+              <Text style={styles.meta} numberOfLines={1}>
+                {thresholdsLabel(entry)} · {cron ? describeCron(cron) : 'webhook only'}
+              </Text>
+            </View>
+          )}
+          {cron ? (
+            <View style={styles.metaRow}>
+              <Clock size={13} color={colors.textMuted} />
+              <Text style={[styles.meta, styles.mono]} numberOfLines={1}>{cron}</Text>
+            </View>
+          ) : null}
+        </View>
+        <View style={styles.count}>
+          <CalendarDays size={13} color={colors.textMuted} />
+          <Text style={styles.countText}>{entry.event_count}</Text>
+        </View>
       </View>
-    </View>
+
+      <View style={styles.footer}>
+        <Text style={styles.meta} numberOfLines={1}>
+          Last: <Text style={failed ? { color: colors.redLight } : undefined}>{failed ? 'failed ' : ''}{timeAgo(entry.last_event.timestamp)}</Text>
+          {entry.missed_since ? (
+            <Text style={{ color: colors.textMuted }}> • Missed: <Text style={{ color: st.text }}>{timeAgo(entry.missed_since)}</Text></Text>
+          ) : entry.next_expected ? (
+            <Text style={{ color: colors.textMuted }}> • Next: {timeUntilShort(entry.next_expected)}</Text>
+          ) : null}
+        </Text>
+        <Sparkline data={trendOf(entry)} color={st.color} width={64} height={20} />
+      </View>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: colors.bgSecondary,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.border,
-    borderLeftWidth: 3,
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 8,
+    borderColor: colors.line,
+    borderRadius: radius.md,
+    padding: 14,
+    marginBottom: 10,
+    gap: 12,
+    overflow: 'hidden',
   },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  device: {
-    color: colors.textPrimary,
-    fontSize: 13,
-    fontWeight: '600',
-    flex: 1,
-    marginRight: 8,
-  },
-  task: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    fontFamily: 'monospace',
-    marginBottom: 8,
-  },
-  footer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  meta: {
-    color: colors.textMuted,
-    fontSize: 11,
-  },
+  header: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  device: { color: colors.text, fontSize: 15, fontWeight: '700' },
+  task: { color: colors.textSoft, fontSize: 14, marginTop: 2 },
+  middle: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  meta: { color: colors.textSecondary, fontSize: 12.5, flexShrink: 1 },
+  mono: { fontFamily: 'monospace' },
+  count: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  countText: { color: colors.text, fontSize: 15, fontWeight: '700' },
+  footer: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10 },
 });

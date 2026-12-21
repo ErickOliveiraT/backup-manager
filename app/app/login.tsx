@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { Shield, Eye, EyeOff } from 'lucide-react-native';
+import { CloudCheck, Eye, EyeOff, Lock, Mail } from 'lucide-react-native';
 import { useState } from 'react';
 import {
   ActivityIndicator,
@@ -44,13 +44,15 @@ export default function LoginScreen() {
     >
       <View style={styles.card}>
         <View style={styles.iconWrap}>
-          <Shield size={28} color={colors.blueLight} />
+          <CloudCheck size={30} color={colors.blueLight} />
         </View>
         <Text style={styles.title}>Backup Manager</Text>
-        <Text style={styles.subtitle}>Sign in to your account</Text>
+        <Text style={styles.subtitle}>Sign in with your Bargrall Apps account</Text>
 
+        <View style={styles.inputWrap}>
+        <Mail size={16} color={colors.textMuted} style={styles.leadIcon} />
         <TextInput
-          style={styles.input}
+          style={[styles.input, styles.inputWithIcon]}
           placeholder="E-mail"
           placeholderTextColor={colors.textMuted}
           value={email}
@@ -58,17 +60,28 @@ export default function LoginScreen() {
           autoCapitalize="none"
           autoCorrect={false}
           keyboardType="email-address"
+          autoComplete="email"
+          textContentType="username"
+          returnKeyType="next"
+          selectionColor={colors.blueLight}
         />
+        </View>
 
         <View style={styles.passwordWrap}>
+          <Lock size={16} color={colors.textMuted} style={styles.leadIcon} />
           <TextInput
-            style={[styles.input, styles.passwordInput]}
+            style={[styles.input, styles.inputWithIcon, styles.passwordInput]}
             placeholder="Password"
             placeholderTextColor={colors.textMuted}
             value={password}
             onChangeText={setPassword}
             secureTextEntry={!showPassword}
             autoCapitalize="none"
+            autoComplete="password"
+            textContentType="password"
+            returnKeyType="go"
+            onSubmitEditing={handleLogin}
+            selectionColor={colors.blueLight}
           />
           <Pressable style={styles.eyeBtn} onPress={() => setShowPassword((v) => !v)}>
             {showPassword ? (
@@ -92,6 +105,7 @@ export default function LoginScreen() {
             <Text style={styles.buttonText}>Sign In</Text>
           )}
         </Pressable>
+        <Text style={styles.hint}>Accounts and passwords are managed in Bargrall Apps.</Text>
       </View>
     </KeyboardAvoidingView>
   );
@@ -100,15 +114,15 @@ export default function LoginScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: colors.bgPrimary,
+    backgroundColor: colors.app,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
   },
   card: {
-    backgroundColor: colors.bgSecondary,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.line,
     borderRadius: 16,
     padding: 28,
     width: '100%',
@@ -119,15 +133,15 @@ const styles = StyleSheet.create({
     width: 52,
     height: 52,
     borderRadius: 14,
-    backgroundColor: 'rgba(59,130,246,0.1)',
+    backgroundColor: 'rgba(59,130,246,0.12)',
     alignItems: 'center',
     justifyContent: 'center',
     alignSelf: 'center',
     marginBottom: 16,
   },
   title: {
-    color: colors.textPrimary,
-    fontSize: 20,
+    color: colors.text,
+    fontSize: 22,
     fontWeight: '700',
     textAlign: 'center',
     marginBottom: 4,
@@ -139,16 +153,20 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   input: {
-    backgroundColor: '#111827',
+    backgroundColor: colors.field,
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 8,
-    color: colors.textPrimary,
+    borderColor: colors.line,
+    borderRadius: 10,
+    color: colors.text,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    fontSize: 14,
+    fontSize: 15,
     marginBottom: 12,
   },
+  inputWrap: { position: 'relative' },
+  inputWithIcon: { paddingLeft: 40 },
+  leadIcon: { position: 'absolute', left: 14, top: 15, zIndex: 1 },
+  hint: { color: colors.textMuted, fontSize: 12, textAlign: 'center', marginTop: 16 },
   passwordWrap: {
     position: 'relative',
     marginBottom: 12,
@@ -160,7 +178,7 @@ const styles = StyleSheet.create({
   eyeBtn: {
     position: 'absolute',
     right: 12,
-    top: 12,
+    top: 11,
     padding: 2,
   },
   error: {
@@ -171,7 +189,7 @@ const styles = StyleSheet.create({
   },
   button: {
     backgroundColor: colors.primary,
-    borderRadius: 8,
+    borderRadius: 10,
     paddingVertical: 13,
     alignItems: 'center',
     marginTop: 4,

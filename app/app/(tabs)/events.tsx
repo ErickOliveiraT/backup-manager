@@ -1,329 +1,367 @@
-import { useCallback, useEffect, useState } from 'react';
-import {
-  Alert,
-  FlatList,
-  Modal,
-  Platform,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Platform, Pressable, RefreshControl, ScrollView, SectionList, StyleSheet, Text, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
-import { CheckCircle, XCircle, Trash2, X, Calendar } from 'lucide-react-native';
-import { deleteEvent, getDevices, getEvents } from '../../src/services/api';
+import { CalendarDays, CircleCheck, CircleX, ClipboardList, Funnel, Inbox, Monitor, Trash2, X } from 'lucide-react-native';
+import { deleteEvent, getDevices, getEvents, getTasks } from '../../src/services/api';
+import { usePolling } from '../../src/hooks/usePolling';
 import { RowSkeleton } from '../../src/components/Skeleton';
-import { colors } from '../../src/theme';
-import type { BackupEvent, Device } from '../../src/types';
+import { Button, Card, ConfirmSheet, EmptyState, ErrorBanner, FilterChip, IconButton, OptionSheet, Pagination, Sheet } from '../../src/components/ui';
+import { colors, radius } from '../../src/theme';
+import type { BackupEvent, Device, Task } from '../../src/types';
 
 type StatusFilter = '' | 'success' | 'error';
+type Picker = 'status' | 'device' | 'task' | null;
+
+const LIMIT = 25;
+
+function dayKey(iso: string) {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function dayLabel(key: string) {
+  const today = dayKey(new Date().toISOString());
+  const y = new Date();
+  y.setDate(y.getDate() - 1);
+  if (key === today) return 'Today';
+  if (key === dayKey(y.toISOString())) return 'Yesterday';
+  const [yy, mm, dd] = key.split('-').map(Number);
+  return new Date(yy, mm - 1, dd).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: 'short' });
+}
+
+function shortDate(iso: string) {
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y.slice(2)}`;
+}
 
 export default function EventsScreen() {
+  const params = useLocalSearchParams<{ device_id?: string; task?: string }>();
+
   const [events, setEvents] = useState<BackupEvent[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('');
   const [deviceFilter, setDeviceFilter] = useState('');
+  const [taskFilter, setTaskFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
 
-  const [statusPickerOpen, setStatusPickerOpen] = useState(false);
-  const [devicePickerOpen, setDevicePickerOpen] = useState(false);
-  const [datePickerTarget, setDatePickerTarget] = useState<'from' | 'to' | null>(null);
-  const [tempDate, setTempDate] = useState<Date>(new Date());
+  const [picker, setPicker] = useState<Picker>(null);
+  const [dateTarget, setDateTarget] = useState<'from' | 'to' | null>(null);
+  const [tempDate, setTempDate] = useState(new Date());
 
-  const load = useCallback(async (p = 1) => {
+  const [deleting, setDeleting] = useState<BackupEvent | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
+  // Filters coming from other screens (task card, alert, recent event).
+  useEffect(() => {
+    if (params.device_id === undefined && params.task === undefined) return;
+    setDeviceFilter(params.device_id ?? '');
+    setTaskFilter(params.task ?? '');
+    setStatusFilter('');
+    setDateFrom('');
+    setDateTo('');
+    setPage(1);
+  }, [params.device_id, params.task]);
+
+  useEffect(() => {
+    Promise.all([getDevices(1, 100), getTasks({ limit: 100 })])
+      .then(([d, t]) => {
+        setDevices(d.data);
+        setTasks(t.data);
+      })
+      .catch(() => {});
+  }, []);
+
+  const load = useCallback(async () => {
     try {
-      const [res, devs] = await Promise.all([
-        getEvents({
-          status: statusFilter || undefined,
-          device_id: deviceFilter || undefined,
-          date_from: dateFrom || undefined,
-          date_to: dateTo || undefined,
-          page: p,
-          limit: 20,
-        }),
-        getDevices(1, 100),
-      ]);
+      const res = await getEvents({
+        status: statusFilter || undefined,
+        device_id: deviceFilter || undefined,
+        task: taskFilter || undefined,
+        date_from: dateFrom || undefined,
+        date_to: dateTo || undefined,
+        page,
+        limit: LIMIT,
+      });
       setEvents(res.data);
       setTotal(res.total);
       setPages(res.pages);
-      setDevices(devs.data);
-    } catch { }
-  }, [statusFilter, deviceFilter, dateFrom, dateTo]);
+      setError('');
+    } catch (e: any) {
+      setError(e?.message ?? 'Failed to load events');
+    }
+  }, [statusFilter, deviceFilter, taskFilter, dateFrom, dateTo, page]);
 
   useEffect(() => {
-    setPage(1);
-    load(1).finally(() => setLoading(false));
-  }, [statusFilter, deviceFilter, dateFrom, dateTo]);
-
-  useEffect(() => {
-    if (page > 1) load(page);
-  }, [page]);
+    load().finally(() => setLoading(false));
+  }, [load]);
+  usePolling(load, 60_000);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await load(page);
+    await load();
     setRefreshing(false);
-  }, [load, page]);
+  }, [load]);
 
-  async function handleDelete(id: string) {
-    Alert.alert('Delete Event', 'Delete this event?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await deleteEvent(id);
-            setEvents((prev) => prev.filter((e) => e.id !== id));
-            setTotal((n) => n - 1);
-          } catch (e: any) {
-            Alert.alert('Error', e.message);
-          }
-        },
-      },
-    ]);
+  const nameOf = useCallback((id: string) => devices.find((d) => d.id === id)?.name || id, [devices]);
+
+  const sections = useMemo(() => {
+    const map = new Map<string, BackupEvent[]>();
+    for (const ev of events) {
+      const k = dayKey(ev.timestamp);
+      map.set(k, [...(map.get(k) ?? []), ev]);
+    }
+    return [...map.entries()].map(([key, data]) => ({ key, title: dayLabel(key), data }));
+  }, [events]);
+
+  const taskOptions = useMemo(() => {
+    const names = new Set(tasks.filter((t) => !deviceFilter || t.device_id === deviceFilter).map((t) => t.task));
+    if (taskFilter) names.add(taskFilter);
+    return [...names].sort().map((n) => ({ value: n, label: n }));
+  }, [tasks, deviceFilter, taskFilter]);
+
+  const setFilter = <T,>(setter: (v: T) => void) => (v: T) => {
+    setPage(1);
+    setter(v);
+  };
+
+  const hasFilters = !!(statusFilter || deviceFilter || taskFilter || dateFrom || dateTo);
+  function clearAll() {
+    setStatusFilter('');
+    setDeviceFilter('');
+    setTaskFilter('');
+    setDateFrom('');
+    setDateTo('');
+    setPage(1);
+    if (params.device_id || params.task) router.setParams({ device_id: undefined, task: undefined });
   }
 
-  const hasFilters = statusFilter || deviceFilter || dateFrom || dateTo;
-
-  function openDatePicker(target: 'from' | 'to') {
+  function openDate(target: 'from' | 'to') {
     const existing = target === 'from' ? dateFrom : dateTo;
-    setTempDate(existing ? new Date(existing) : new Date());
-    setDatePickerTarget(target);
+    setTempDate(existing ? new Date(`${existing}T12:00:00`) : new Date());
+    setDateTarget(target);
   }
 
-  function onDateChange(event: DateTimePickerEvent, selected?: Date) {
-    if (Platform.OS === 'android') {
-      setDatePickerTarget(null);
-      if (event.type === 'set' && selected) {
-        const iso = selected.toISOString().slice(0, 10);
-        datePickerTarget === 'from' ? setDateFrom(iso) : setDateTo(iso);
-      }
-    } else {
-      if (selected) setTempDate(selected);
-    }
+  function applyDate(target: 'from' | 'to', d: Date) {
+    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    setPage(1);
+    if (target === 'from') setDateFrom(iso);
+    else setDateTo(iso);
   }
 
-  function confirmIOSDate() {
-    const iso = tempDate.toISOString().slice(0, 10);
-    datePickerTarget === 'from' ? setDateFrom(iso) : setDateTo(iso);
-    setDatePickerTarget(null);
+  function onAndroidDate(e: DateTimePickerEvent, selected?: Date) {
+    const target = dateTarget;
+    setDateTarget(null);
+    if (e.type === 'set' && selected && target) applyDate(target, selected);
   }
 
-  function formatDateLabel(iso: string) {
-    if (!iso) return null;
-    const [y, m, d] = iso.split('-');
-    return `${d}/${m}/${y}`;
-  }
-
-  function formatTs(ts: string) {
+  async function confirmDelete() {
+    if (!deleting) return;
+    setBusy(true);
+    setDeleteError('');
     try {
-      return new Date(ts).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
-    } catch {
-      return ts;
+      await deleteEvent(deleting.id);
+      setDeleting(null);
+      await load();
+    } catch (e: any) {
+      setDeleteError(e?.message ?? 'Failed to delete event');
+    } finally {
+      setBusy(false);
     }
   }
+
+  const statusLabel = statusFilter === 'success' ? 'Success' : statusFilter === 'error' ? 'Failed' : 'All Statuses';
 
   return (
     <View style={styles.root}>
-      {/* Filters */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll} contentContainerStyle={styles.filterRow}>
-        <Pressable style={styles.filterBtn} onPress={() => setStatusPickerOpen(true)}>
-          <Text style={styles.filterText} numberOfLines={1}>{statusFilter || 'All statuses'}</Text>
-        </Pressable>
-        <Pressable style={styles.filterBtn} onPress={() => setDevicePickerOpen(true)}>
-          <Text style={styles.filterText} numberOfLines={1}>{deviceFilter || 'All devices'}</Text>
-        </Pressable>
-        <Pressable style={[styles.filterBtn, styles.dateBtn]} onPress={() => openDatePicker('from')}>
-          <Calendar size={12} color={dateFrom ? colors.blueLight : colors.textMuted} />
-          <Text style={[styles.filterText, dateFrom && styles.dateActive]} numberOfLines={1}>
-            {dateFrom ? formatDateLabel(dateFrom) : 'From'}
-          </Text>
-        </Pressable>
-        <Pressable style={[styles.filterBtn, styles.dateBtn]} onPress={() => openDatePicker('to')}>
-          <Calendar size={12} color={dateTo ? colors.blueLight : colors.textMuted} />
-          <Text style={[styles.filterText, dateTo && styles.dateActive]} numberOfLines={1}>
-            {dateTo ? formatDateLabel(dateTo) : 'To'}
-          </Text>
-        </Pressable>
-        {hasFilters ? (
-          <Pressable style={styles.clearBtn} onPress={() => { setStatusFilter(''); setDeviceFilter(''); setDateFrom(''); setDateTo(''); }}>
-            <X size={12} color={colors.blueLight} />
-            <Text style={styles.clearText}>Clear</Text>
-          </Pressable>
-        ) : null}
-      </ScrollView>
-
-      <Text style={styles.totalText}>{total} events</Text>
-
-      {loading ? (
-        <View style={{ padding: 16 }}>
-          {Array.from({ length: 8 }).map((_, i) => <RowSkeleton key={i} />)}
-        </View>
-      ) : (
-        <FlatList
-          data={events}
-          keyExtractor={(e) => e.id}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
-          contentContainerStyle={styles.list}
-          renderItem={({ item: ev }) => (
-            <View style={styles.row}>
-              {ev.status === 'success' ? (
-                <CheckCircle size={16} color={colors.greenLight} />
-              ) : (
-                <XCircle size={16} color={colors.redLight} />
-              )}
-              <View style={styles.rowInfo}>
-                <Text style={styles.rowDevice}>{ev.device_id}</Text>
-                <Text style={styles.rowTask}>{ev.task}</Text>
-                <Text style={styles.rowMeta}>{ev.source}  ·  {formatTs(ev.timestamp)}</Text>
-              </View>
-              <Pressable style={styles.iconBtn} onPress={() => handleDelete(ev.id)}>
-                <Trash2 size={14} color={colors.critical} />
-              </Pressable>
-            </View>
-          )}
-          ListFooterComponent={
-            pages > 1 ? (
-              <View style={styles.pagination}>
-                <Pressable disabled={page <= 1} onPress={() => setPage((p) => p - 1)} style={[styles.pageBtn, page <= 1 && styles.pageBtnDisabled]}>
-                  <Text style={styles.pageBtnText}>‹</Text>
-                </Pressable>
-                <Text style={styles.pageInfo}>{page} / {pages}</Text>
-                <Pressable disabled={page >= pages} onPress={() => setPage((p) => p + 1)} style={[styles.pageBtn, page >= pages && styles.pageBtnDisabled]}>
-                  <Text style={styles.pageBtnText}>›</Text>
-                </Pressable>
-              </View>
-            ) : null
-          }
-        />
-      )}
-
-      {/* Status picker */}
-      <Modal visible={statusPickerOpen} transparent animationType="fade" onRequestClose={() => setStatusPickerOpen(false)}>
-        <Pressable style={styles.backdrop} onPress={() => setStatusPickerOpen(false)}>
-          <View style={styles.pickerCard}>
-            <Text style={styles.pickerTitle}>Filter by Status</Text>
-            {(['', 'success', 'error'] as StatusFilter[]).map((s) => (
-              <TouchableOpacity
-                key={s}
-                style={[styles.pickerItem, statusFilter === s && styles.pickerItemActive]}
-                onPress={() => { setStatusFilter(s); setStatusPickerOpen(false); }}
-              >
-                <Text style={[styles.pickerItemText, statusFilter === s && styles.pickerItemTextActive]}>
-                  {s || 'All statuses'}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </Pressable>
-      </Modal>
-
-      {/* Date picker — Android renders natively as dialog, iOS uses modal */}
-      {datePickerTarget !== null && Platform.OS === 'android' && (
-        <DateTimePicker
-          mode="date"
-          value={tempDate}
-          onChange={onDateChange}
-          maximumDate={new Date()}
-        />
-      )}
-      {datePickerTarget !== null && Platform.OS === 'ios' && (
-        <Modal transparent animationType="slide" onRequestClose={() => setDatePickerTarget(null)}>
-          <Pressable style={styles.backdrop} onPress={() => setDatePickerTarget(null)}>
-            <Pressable style={styles.iosPickerCard} onPress={(e) => e.stopPropagation()}>
-              <Text style={styles.pickerTitle}>
-                {datePickerTarget === 'from' ? 'From date' : 'To date'}
-              </Text>
-              <DateTimePicker
-                mode="date"
-                display="spinner"
-                value={tempDate}
-                onChange={onDateChange}
-                maximumDate={new Date()}
-                textColor={colors.textPrimary}
-                style={{ height: 200 }}
-              />
-              <View style={styles.iosPickerActions}>
-                <TouchableOpacity onPress={() => setDatePickerTarget(null)} style={styles.iosPickerBtn}>
-                  <Text style={styles.iosPickerBtnText}>Cancel</Text>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={confirmIOSDate} style={[styles.iosPickerBtn, styles.iosPickerBtnPrimary]}>
-                  <Text style={[styles.iosPickerBtnText, styles.iosPickerBtnPrimaryText]}>Confirm</Text>
-                </TouchableOpacity>
-              </View>
+      <View style={styles.filterBar}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
+          <FilterChip label="Device" value={deviceFilter ? nameOf(deviceFilter) : 'All Devices'} Icon={Monitor} active={!!deviceFilter} onPress={() => setPicker('device')} />
+          <FilterChip label="Task" value={taskFilter || 'All Tasks'} Icon={ClipboardList} active={!!taskFilter} onPress={() => setPicker('task')} />
+          <FilterChip label="Status" value={statusLabel} Icon={Funnel} active={!!statusFilter} onPress={() => setPicker('status')} />
+          <FilterChip label="From" value={dateFrom ? `From ${shortDate(dateFrom)}` : 'From'} Icon={CalendarDays} active={!!dateFrom} onPress={() => openDate('from')} />
+          <FilterChip label="To" value={dateTo ? `To ${shortDate(dateTo)}` : 'To'} Icon={CalendarDays} active={!!dateTo} onPress={() => openDate('to')} />
+        </ScrollView>
+        <View style={styles.summary}>
+          <Text style={styles.summaryText}>{loading ? 'Loading…' : `${total} event${total === 1 ? '' : 's'}`}</Text>
+          {hasFilters && (
+            <Pressable onPress={clearAll} hitSlop={8} style={styles.clear}>
+              <X size={13} color={colors.blueLight} />
+              <Text style={styles.clearText}>Clear filters</Text>
             </Pressable>
-          </Pressable>
-        </Modal>
+          )}
+        </View>
+      </View>
+
+      <SectionList
+        sections={loading ? [] : sections}
+        keyExtractor={(e) => e.id}
+        stickySectionHeadersEnabled
+        contentContainerStyle={styles.content}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.blueLight} colors={[colors.primary]} progressBackgroundColor={colors.surface} />}
+        renderSectionHeader={({ section }) => (
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>{section.title}</Text>
+            <Text style={styles.sectionCount}>{section.data.length}</Text>
+          </View>
+        )}
+        renderItem={({ item: ev, index, section }) => {
+          const ok = ev.status === 'success';
+          const first = index === 0;
+          const last = index === section.data.length - 1;
+          return (
+            <View style={[styles.row, first && styles.rowFirst, last && styles.rowLast, !last && styles.rowDivider]}>
+              <View style={[styles.statusIcon, { backgroundColor: ok ? 'rgba(34,197,94,0.12)' : 'rgba(239,68,68,0.12)' }]}>
+                {ok ? <CircleCheck size={17} color={colors.greenLight} /> : <CircleX size={17} color={colors.redLight} />}
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.task} numberOfLines={1}>{ev.task}</Text>
+                <Text style={styles.meta} numberOfLines={1}>
+                  {nameOf(ev.device_id)} · {ev.source}
+                </Text>
+              </View>
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text style={styles.time}>
+                  {new Date(ev.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                </Text>
+                <Text style={[styles.statusText, { color: ok ? colors.greenLight : colors.redLight }]}>{ok ? 'Success' : 'Failed'}</Text>
+              </View>
+              <IconButton Icon={Trash2} label="Delete event" size={16} tone="danger" onPress={() => { setDeleteError(''); setDeleting(ev); }} />
+            </View>
+          );
+        }}
+        ListHeaderComponent={
+          <View>
+            {error ? <ErrorBanner message={error} onRetry={onRefresh} /> : null}
+            {loading && Array.from({ length: 7 }).map((_, i) => <RowSkeleton key={i} />)}
+          </View>
+        }
+        ListEmptyComponent={
+          loading ? null : (
+            <Card>
+              <EmptyState
+                Icon={Inbox}
+                title={hasFilters ? 'No events match these filters' : 'No events yet'}
+                description={hasFilters ? 'Try widening the date range or clearing a filter.' : 'Events appear here as soon as a backup reports through the webhook.'}
+                action={hasFilters ? <Button title="Clear filters" variant="secondary" size="sm" onPress={clearAll} /> : undefined}
+              />
+            </Card>
+          )
+        }
+        ListFooterComponent={!loading ? <Pagination page={page} pages={pages} total={total} noun="events" onPage={setPage} /> : null}
+      />
+
+      <OptionSheet
+        visible={picker === 'device'}
+        title="Device"
+        allLabel="All Devices"
+        options={devices.map((d) => ({ value: d.id, label: d.name || d.id }))}
+        selected={deviceFilter ? [deviceFilter] : []}
+        onChange={(v) => {
+          setFilter(setDeviceFilter)(v[0] ?? '');
+          if (v[0] && taskFilter && !tasks.some((t) => t.device_id === v[0] && t.task === taskFilter)) setTaskFilter('');
+        }}
+        onClose={() => setPicker(null)}
+      />
+      <OptionSheet
+        visible={picker === 'task'}
+        title="Task"
+        allLabel="All Tasks"
+        options={taskOptions}
+        selected={taskFilter ? [taskFilter] : []}
+        onChange={(v) => setFilter(setTaskFilter)(v[0] ?? '')}
+        onClose={() => setPicker(null)}
+      />
+      <OptionSheet
+        visible={picker === 'status'}
+        title="Status"
+        allLabel="All Statuses"
+        options={[
+          { value: 'success', label: 'Success', color: colors.green },
+          { value: 'error', label: 'Failed', color: colors.red },
+        ]}
+        selected={statusFilter ? [statusFilter] : []}
+        onChange={(v) => setFilter(setStatusFilter)((v[0] ?? '') as StatusFilter)}
+        onClose={() => setPicker(null)}
+      />
+
+      {/* Date pickers: native dialog on Android, sheet on iOS */}
+      {dateTarget && Platform.OS === 'android' && (
+        <DateTimePicker value={tempDate} mode="date" maximumDate={new Date()} onChange={onAndroidDate} />
+      )}
+      {Platform.OS === 'ios' && (
+        <Sheet
+          visible={!!dateTarget}
+          title={dateTarget === 'from' ? 'From date' : 'To date'}
+          onClose={() => setDateTarget(null)}
+          footer={
+            <>
+              {(dateTarget === 'from' ? dateFrom : dateTo) ? (
+                <Button title="Remove" variant="secondary" style={{ flex: 1 }}
+                  onPress={() => { setPage(1); if (dateTarget === 'from') setDateFrom(''); else setDateTo(''); setDateTarget(null); }} />
+              ) : null}
+              <Button title="Apply" style={{ flex: 1 }} onPress={() => { if (dateTarget) applyDate(dateTarget, tempDate); setDateTarget(null); }} />
+            </>
+          }
+        >
+          <DateTimePicker value={tempDate} mode="date" display="inline" themeVariant="dark" maximumDate={new Date()}
+            onChange={(_, d) => d && setTempDate(d)} />
+        </Sheet>
       )}
 
-      {/* Device picker */}
-      <Modal visible={devicePickerOpen} transparent animationType="fade" onRequestClose={() => setDevicePickerOpen(false)}>
-        <Pressable style={styles.backdrop} onPress={() => setDevicePickerOpen(false)}>
-          <View style={styles.pickerCard}>
-            <Text style={styles.pickerTitle}>Filter by Device</Text>
-            {[{ id: '', name: 'All devices' }, ...devices].map((d) => (
-              <TouchableOpacity
-                key={d.id}
-                style={[styles.pickerItem, deviceFilter === d.id && styles.pickerItemActive]}
-                onPress={() => { setDeviceFilter(d.id); setDevicePickerOpen(false); }}
-              >
-                <Text style={[styles.pickerItemText, deviceFilter === d.id && styles.pickerItemTextActive]}>
-                  {d.name || d.id || 'All devices'}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </Pressable>
-      </Modal>
+      <ConfirmSheet
+        visible={!!deleting}
+        title="Delete event"
+        message={deleting ? `Delete the ${deleting.status === 'success' ? 'successful' : 'failed'} ${deleting.task} event from ${nameOf(deleting.device_id)}? This can change the task status.` : ''}
+        busy={busy}
+        error={deleteError}
+        onConfirm={confirmDelete}
+        onClose={() => setDeleting(null)}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bgPrimary },
-  filterScroll: { borderBottomWidth: 1, borderBottomColor: colors.border, flexGrow: 0 },
-  filterRow: { paddingHorizontal: 12, paddingVertical: 14, gap: 8, flexDirection: 'row', alignItems: 'center' },
-  filterBtn: { backgroundColor: colors.bgSecondary, borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 12, minHeight: 38, justifyContent: 'center', flexShrink: 0 },
-  filterText: { color: colors.textSecondary, fontSize: 12, lineHeight: 18, textAlignVertical: 'center' },
-  dateBtn: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  dateActive: { color: colors.blueLight },
-  iosPickerCard: { backgroundColor: colors.bgSecondary, borderWidth: 1, borderColor: colors.border, borderRadius: 16, padding: 16 },
-  iosPickerActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 12 },
-  iosPickerBtn: { paddingHorizontal: 16, paddingVertical: 9, borderRadius: 8, borderWidth: 1, borderColor: colors.border },
-  iosPickerBtnPrimary: { backgroundColor: colors.primary, borderColor: colors.primary },
-  iosPickerBtnText: { color: colors.textSecondary, fontSize: 14 },
-  iosPickerBtnPrimaryText: { color: '#fff', fontWeight: '600' },
-  clearBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 7 },
-  clearText: { color: colors.blueLight, fontSize: 12 },
-  totalText: { color: colors.textSecondary, fontSize: 12, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 4 },
-  list: { paddingHorizontal: 16, paddingBottom: 32 },
-  row: { flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border, gap: 10 },
-  rowInfo: { flex: 1 },
-  rowDevice: { color: colors.blueLight, fontSize: 12, fontFamily: 'monospace' },
-  rowTask: { color: colors.textPrimary, fontSize: 12, fontFamily: 'monospace', marginTop: 1 },
-  rowMeta: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
-  iconBtn: { padding: 12, alignSelf: 'center' },
-  pagination: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, paddingVertical: 16 },
-  pageBtn: { backgroundColor: colors.bgSecondary, borderWidth: 1, borderColor: colors.border, borderRadius: 6, width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
-  pageBtnDisabled: { opacity: 0.4 },
-  pageBtnText: { color: colors.textPrimary, fontSize: 18 },
-  pageInfo: { color: colors.textSecondary, fontSize: 13 },
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', padding: 24 },
-  pickerCard: { backgroundColor: colors.bgSecondary, borderWidth: 1, borderColor: colors.border, borderRadius: 16, padding: 16 },
-  pickerTitle: { color: colors.textPrimary, fontSize: 15, fontWeight: '600', marginBottom: 12 },
-  pickerItem: { paddingVertical: 12, paddingHorizontal: 8, borderRadius: 8, marginBottom: 2 },
-  pickerItemActive: { backgroundColor: colors.primary + '22' },
-  pickerItemText: { color: colors.textSecondary, fontSize: 14 },
-  pickerItemTextActive: { color: colors.blueLight, fontWeight: '600' },
+  root: { flex: 1, backgroundColor: colors.app },
+  filterBar: { backgroundColor: colors.app, paddingTop: 12, borderBottomWidth: 1, borderBottomColor: colors.line },
+  filters: { gap: 8, paddingHorizontal: 14 },
+  summary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 10 },
+  summaryText: { color: colors.textMuted, fontSize: 12.5 },
+  clear: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  clearText: { color: colors.blueLight, fontSize: 12.5, fontWeight: '600' },
+  content: { padding: 14, paddingTop: 4, paddingBottom: 32 },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: colors.app, paddingTop: 12, paddingBottom: 8 },
+  sectionTitle: { color: colors.textSoft, fontSize: 13, fontWeight: '700', textTransform: 'capitalize' },
+  sectionCount: { color: colors.textMuted, fontSize: 12 },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.surface,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: colors.line,
+    paddingLeft: 12,
+    paddingRight: 4,
+    paddingVertical: 10,
+  },
+  rowFirst: { borderTopWidth: 1, borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md },
+  rowLast: { borderBottomWidth: 1, borderBottomLeftRadius: radius.md, borderBottomRightRadius: radius.md },
+  rowDivider: { borderBottomWidth: 1, borderBottomColor: colors.line },
+  statusIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  task: { color: colors.text, fontSize: 14, fontWeight: '600' },
+  meta: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
+  time: { color: colors.textSoft, fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  statusText: { fontSize: 11, marginTop: 2, fontWeight: '600' },
 });

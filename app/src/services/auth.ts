@@ -90,24 +90,3 @@ export async function clearToken(): Promise<void> {
 export async function isAuthenticated(): Promise<boolean> {
   return (await loadSession()) !== null;
 }
-
-export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
-  const session = await loadSession();
-  if (!session) throw new Error('Not signed in');
-  let fresh: TokenResponse;
-  try {
-    fresh = await post<TokenResponse>(identity('signInWithPassword'), {
-      email: session.email,
-      password: currentPassword,
-      returnSecureToken: true,
-    });
-  } catch {
-    throw new Error('Current password is incorrect');
-  }
-  const updated = await post<TokenResponse>(identity('update'), {
-    idToken: fresh.idToken,
-    password: newPassword,
-    returnSecureToken: true,
-  });
-  await saveSession(updated, session.email);
-}

@@ -1,137 +1,109 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle } from 'react-native-svg';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Svg, { Circle, Text as SvgText } from 'react-native-svg';
 import { colors } from '../theme';
+import { HEALTH_VALUES, STATUS_STYLE, type Health } from '../lib/status';
+import { Card } from './ui';
 
 interface Props {
   healthy: number;
   warning: number;
   critical: number;
+  active?: Health | '';
+  onSelect?: (s: Health) => void;
 }
 
-const SIZE = 120;
+const SIZE = 136;
+const R = 52;
 const STROKE = 18;
-const RADIUS = (SIZE - STROKE) / 2;
-const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+const C = 2 * Math.PI * R;
 
-function arc(offset: number, pct: number, color: string) {
-  if (pct <= 0) return null;
-  const dash = pct * CIRCUMFERENCE;
-  return (
-    <Circle
-      key={color}
-      cx={SIZE / 2}
-      cy={SIZE / 2}
-      r={RADIUS}
-      fill="none"
-      stroke={color}
-      strokeWidth={STROKE}
-      strokeDasharray={`${dash} ${CIRCUMFERENCE}`}
-      strokeDashoffset={-offset * CIRCUMFERENCE}
-      strokeLinecap="butt"
-      rotation="-90"
-      origin={`${SIZE / 2}, ${SIZE / 2}`}
-    />
-  );
-}
-
-export function DonutChart({ healthy, warning, critical }: Props) {
+export function DonutChart({ healthy, warning, critical, active, onSelect }: Props) {
+  const counts: Record<Health, number> = { healthy, warning, critical };
   const total = healthy + warning + critical;
-  if (total === 0) return null;
+  const pct = (n: number) => (total ? Math.round((n / total) * 100) : 0);
 
-  const h = healthy / total;
-  const w = warning / total;
-  const c = critical / total;
+  const segments = HEALTH_VALUES.reduce<{ status: Health; len: number; offset: number }[]>((acc, st) => {
+    const prev = acc[acc.length - 1];
+    const offset = prev ? prev.offset + prev.len : 0;
+    return [...acc, { status: st, len: total ? (counts[st] / total) * C : 0, offset }];
+  }, []);
 
   return (
-    <View style={styles.wrap}>
-      <View style={styles.chartRow}>
-        <View style={styles.svgWrap}>
-          <Svg width={SIZE} height={SIZE}>
-            <Circle cx={SIZE / 2} cy={SIZE / 2} r={RADIUS} fill="none" stroke={colors.bgTertiary} strokeWidth={STROKE} />
-            {arc(0, h, colors.success)}
-            {arc(h, w, colors.warning)}
-            {arc(h + w, c, colors.critical)}
-          </Svg>
-          <View style={styles.center}>
-            <Text style={styles.total}>{total}</Text>
-            <Text style={styles.totalLabel}>Total</Text>
-          </View>
-        </View>
+    <Card style={styles.card}>
+      <Text style={styles.title}>Status Distribution</Text>
+      <View style={styles.body}>
+        <Svg width={SIZE} height={SIZE}>
+          {/* soft glow ring */}
+          {segments.map((seg) =>
+            seg.len > 0 ? (
+              <Circle
+                key={`g-${seg.status}`}
+                cx={SIZE / 2}
+                cy={SIZE / 2}
+                r={R}
+                fill="none"
+                stroke={STATUS_STYLE[seg.status].color}
+                strokeOpacity={0.18}
+                strokeWidth={STROKE + 10}
+                strokeDasharray={`0 ${seg.offset} ${seg.len} ${C}`}
+                rotation={-90}
+                origin={`${SIZE / 2}, ${SIZE / 2}`}
+              />
+            ) : null,
+          )}
+          <Circle cx={SIZE / 2} cy={SIZE / 2} r={R} fill="none" stroke={colors.line} strokeWidth={STROKE} />
+          {segments.map((seg) =>
+            seg.len > 0 ? (
+              <Circle
+                key={seg.status}
+                cx={SIZE / 2}
+                cy={SIZE / 2}
+                r={R}
+                fill="none"
+                stroke={STATUS_STYLE[seg.status].color}
+                strokeOpacity={active && active !== seg.status ? 0.35 : 1}
+                strokeWidth={active === seg.status ? STROKE + 4 : STROKE}
+                strokeDasharray={`0 ${seg.offset} ${seg.len} ${C}`}
+                rotation={-90}
+                origin={`${SIZE / 2}, ${SIZE / 2}`}
+              />
+            ) : null,
+          )}
+          <SvgText x={SIZE / 2} y={SIZE / 2 + 2} fill="#fff" fontSize={26} fontWeight="bold" textAnchor="middle">
+            {total}
+          </SvgText>
+          <SvgText x={SIZE / 2} y={SIZE / 2 + 20} fill={colors.textSecondary} fontSize={11} textAnchor="middle">
+            Total Tasks
+          </SvgText>
+        </Svg>
         <View style={styles.legend}>
-          {[
-            { label: 'Healthy', count: healthy, color: colors.success },
-            { label: 'Warning', count: warning, color: colors.warning },
-            { label: 'Critical', count: critical, color: colors.critical },
-          ].map(({ label, count, color }) => (
-            <View key={label} style={styles.legendItem}>
-              <View style={[styles.dot, { backgroundColor: color }]} />
-              <Text style={styles.legendLabel}>{label}</Text>
-              <Text style={styles.legendCount}>{count}</Text>
-            </View>
+          {HEALTH_VALUES.map((st) => (
+            <Pressable
+              key={st}
+              onPress={() => onSelect?.(st)}
+              style={[styles.legendRow, active === st && { backgroundColor: 'rgba(42,48,64,0.7)' }]}
+            >
+              <View style={[styles.dot, { backgroundColor: STATUS_STYLE[st].color }]} />
+              <Text style={styles.legendLabel}>{STATUS_STYLE[st].label}</Text>
+              <Text style={styles.legendValue}>{counts[st]}</Text>
+              <Text style={styles.legendPct}>({pct(counts[st])}%)</Text>
+            </Pressable>
           ))}
         </View>
       </View>
-    </View>
+    </Card>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: {
-    backgroundColor: colors.bgSecondary,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 12,
-  },
-  chartRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 20,
-  },
-  svgWrap: {
-    position: 'relative',
-    width: SIZE,
-    height: SIZE,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  center: {
-    position: 'absolute',
-    alignItems: 'center',
-  },
-  total: {
-    color: colors.textPrimary,
-    fontSize: 22,
-    fontWeight: '700',
-  },
-  totalLabel: {
-    color: colors.textSecondary,
-    fontSize: 11,
-  },
-  legend: {
-    flex: 1,
-    gap: 10,
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  legendLabel: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    flex: 1,
-  },
-  legendCount: {
-    color: colors.textPrimary,
-    fontSize: 12,
-    fontWeight: '600',
-  },
+  card: { padding: 16 },
+  title: { color: colors.text, fontSize: 15, fontWeight: '700', marginBottom: 12 },
+  body: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  legend: { flex: 1, gap: 2 },
+  legendRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 7, paddingHorizontal: 8, borderRadius: 8 },
+  dot: { width: 9, height: 9, borderRadius: 5 },
+  legendLabel: { color: colors.textSecondary, fontSize: 13, flex: 1 },
+  legendValue: { color: colors.text, fontSize: 13, fontWeight: '700' },
+  legendPct: { color: colors.textMuted, fontSize: 12, width: 44, textAlign: 'right' },
 });

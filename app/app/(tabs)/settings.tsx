@@ -1,366 +1,320 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { Bell, Copy, Eye, EyeOff, Key, Lock, LogOut, RefreshCw, Shield } from 'lucide-react-native';
-import * as Clipboard from 'expo-clipboard';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { getMe, regenerateApiKey, updateNotificationPreference } from '../../src/services/api';
-import { changePassword, clearToken } from '../../src/services/auth';
-import { colors } from '../../src/theme';
+import Constants from 'expo-constants';
+import * as Clipboard from 'expo-clipboard';
+import {
+  Bell, BellOff, Check, CloudCheck, Copy, Eye, EyeOff, Key, LogOut, RefreshCw, ShieldCheck, TriangleAlert, User as UserIcon, Webhook,
+} from 'lucide-react-native';
+import { WEBHOOK_URL, getMe, regenerateApiKey, updateNotificationPreference } from '../../src/services/api';
+import { clearToken } from '../../src/services/auth';
+import { Button, Card, CardHeader, ConfirmSheet, ErrorBanner } from '../../src/components/ui';
+import { colors, radius } from '../../src/theme';
 import type { User } from '../../src/types';
+
+type Pref = User['notification_preference'];
+
+const PREFS: { value: Pref; label: string; description: string; Icon: typeof Bell; tint: string }[] = [
+  { value: 'warning_and_critical', label: 'Critical & Warning', description: 'Notify when any task degrades.', Icon: TriangleAlert, tint: colors.yellow },
+  { value: 'critical_only', label: 'Critical only', description: 'Notify only when a backup is critical.', Icon: Bell, tint: colors.redLight },
+  { value: 'none', label: 'Disabled', description: 'No push notifications on this account.', Icon: BellOff, tint: colors.textSecondary },
+];
 
 export default function SettingsScreen() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
 
   const [showKey, setShowKey] = useState(false);
+  const [copied, setCopied] = useState<'key' | 'url' | null>(null);
   const [confirmRegen, setConfirmRegen] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [regenError, setRegenError] = useState('');
 
-  const [notifPref, setNotifPref] = useState<User['notification_preference']>('none');
-  const [savingNotif, setSavingNotif] = useState(false);
-  const [notifMsg, setNotifMsg] = useState('');
+  const [pref, setPref] = useState<Pref>('none');
+  const [savingPref, setSavingPref] = useState<Pref | null>(null);
+  const [prefMsg, setPrefMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [confirmLogout, setConfirmLogout] = useState(false);
 
-  const [currentPw, setCurrentPw] = useState('');
-  const [newPw, setNewPw] = useState('');
-  const [confirmPw, setConfirmPw] = useState('');
-  const [showCurrentPw, setShowCurrentPw] = useState(false);
-  const [showNewPw, setShowNewPw] = useState(false);
-  const [changingPw, setChangingPw] = useState(false);
-  const [pwSuccess, setPwSuccess] = useState('');
-  const [pwError, setPwError] = useState('');
-
-  useEffect(() => {
-    getMe().then((u) => {
+  const load = useCallback(async () => {
+    try {
+      const u = await getMe();
       setUser(u);
-      setNotifPref(u.notification_preference ?? 'none');
-    }).finally(() => setLoading(false));
+      setPref(u.notification_preference ?? 'none');
+      setError('');
+    } catch (e: any) {
+      setError(e?.message ?? 'Failed to load account');
+    }
   }, []);
 
-  async function handleCopy() {
-    if (!user?.api_key) return;
-    await Clipboard.setStringAsync(user.api_key);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  useEffect(() => {
+    load().finally(() => setLoading(false));
+  }, [load]);
+
+  async function copy(what: 'key' | 'url') {
+    const text = what === 'key' ? user?.api_key : WEBHOOK_URL;
+    if (!text) return;
+    await Clipboard.setStringAsync(text);
+    setCopied(what);
+    setTimeout(() => setCopied(null), 1800);
   }
 
-  async function handleRegen() {
-    if (!confirmRegen) { setConfirmRegen(true); return; }
+  async function regenerate() {
     setRegenerating(true);
+    setRegenError('');
     try {
       const key = await regenerateApiKey();
-      setUser((u) => u ? { ...u, api_key: key } : u);
+      setUser((u) => (u ? { ...u, api_key: key } : u));
+      setShowKey(true);
       setConfirmRegen(false);
     } catch (e: any) {
-      Alert.alert('Error', e.message);
+      setRegenError(e?.message ?? 'Failed to regenerate the key');
     } finally {
       setRegenerating(false);
     }
   }
 
-  async function handleChangePassword() {
-    setPwError('');
-    setPwSuccess('');
-    if (newPw !== confirmPw) { setPwError('New passwords do not match'); return; }
-    if (newPw.length < 8) { setPwError('Password must be at least 8 characters'); return; }
-    setChangingPw(true);
+  // Saves as soon as an option is picked.
+  async function choosePref(next: Pref) {
+    if (next === pref || savingPref) return;
+    const prev = pref;
+    setPref(next);
+    setSavingPref(next);
+    setPrefMsg(null);
     try {
-      await changePassword(currentPw, newPw);
-      setPwSuccess('Password changed successfully');
-      setCurrentPw(''); setNewPw(''); setConfirmPw('');
-    } catch (e: any) {
-      setPwError(e.message || 'Failed to change password');
-    } finally {
-      setChangingPw(false);
-    }
-  }
-
-  async function handleSaveNotifPref() {
-    setSavingNotif(true);
-    setNotifMsg('');
-    try {
-      await updateNotificationPreference(notifPref);
-      setNotifMsg('Preference saved');
+      await updateNotificationPreference(next);
+      setPrefMsg({ ok: true, text: 'Preference saved' });
     } catch {
-      setNotifMsg('Failed to save preference');
+      setPref(prev);
+      setPrefMsg({ ok: false, text: 'Could not save the preference' });
     } finally {
-      setSavingNotif(false);
+      setSavingPref(null);
     }
   }
 
-  async function handleLogout() {
+  async function logout() {
     await clearToken();
     router.replace('/login');
   }
 
-  const maskedKey = user?.api_key
-    ? (showKey ? user.api_key : '••••••••••••••••' + user.api_key.slice(-8))
-    : '—';
+  const maskedKey = user?.api_key ? (showKey ? user.api_key : `${'•'.repeat(16)}${user.api_key.slice(-6)}`) : '—';
+  const initials = (user?.name || user?.email || '?')
+    .split(/\s+/)
+    .map((p) => p[0])
+    .slice(0, 2)
+    .join('')
+    .toUpperCase();
+
+  if (loading) {
+    return (
+      <View style={[styles.root, { alignItems: 'center', justifyContent: 'center' }]}>
+        <ActivityIndicator color={colors.blueLight} />
+      </View>
+    );
+  }
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={styles.content}>
-      {loading ? (
-        <ActivityIndicator color={colors.primary} style={{ marginTop: 40 }} />
-      ) : (
-        <>
-          {/* Profile & API Key */}
-          <View style={styles.card}>
-            <View style={styles.cardHeader}>
-              <Shield size={18} color={colors.blueLight} />
-              <Text style={styles.cardTitle}>Profile & API Key</Text>
-            </View>
+    <ScrollView
+      style={styles.root}
+      contentContainerStyle={styles.content}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }}
+          tintColor={colors.blueLight}
+          colors={[colors.primary]}
+          progressBackgroundColor={colors.surface}
+        />
+      }
+    >
+      {error ? <ErrorBanner message={error} onRetry={load} /> : null}
 
-            <View style={styles.row}><Text style={styles.rowLabel}>Name</Text><Text style={styles.rowValue}>{user?.name}</Text></View>
-            <View style={[styles.row, styles.rowBorder]}><Text style={styles.rowLabel}>E-mail</Text><Text style={[styles.rowValue, styles.mono]}>{user?.email}</Text></View>
-
-            <View style={styles.keySection}>
-              <View style={styles.keyRow}>
-                <Key size={14} color={colors.blueLight} />
-                <Text style={styles.rowLabel}>API Key</Text>
-              </View>
-              <Text style={[styles.keyValue, !showKey && styles.keyMasked]}>{maskedKey}</Text>
-              <View style={styles.keyActions}>
-                <Pressable style={styles.keyBtn} onPress={() => setShowKey((v) => !v)}>
-                  {showKey ? <EyeOff size={15} color={colors.textSecondary} /> : <Eye size={15} color={colors.textSecondary} />}
-                  <Text style={styles.keyBtnText}>{showKey ? 'Hide' : 'Show'}</Text>
-                </Pressable>
-                <Pressable style={styles.keyBtn} onPress={handleCopy}>
-                  <Copy size={15} color={copied ? colors.greenLight : colors.textSecondary} />
-                  <Text style={[styles.keyBtnText, copied && { color: colors.greenLight }]}>{copied ? 'Copied!' : 'Copy'}</Text>
-                </Pressable>
-                <Pressable style={[styles.keyBtn, confirmRegen && styles.keyBtnDanger]} onPress={handleRegen} disabled={regenerating}>
-                  {regenerating ? (
-                    <ActivityIndicator size="small" color={colors.warning} />
-                  ) : (
-                    <RefreshCw size={15} color={confirmRegen ? colors.warning : colors.textSecondary} />
-                  )}
-                  <Text style={[styles.keyBtnText, confirmRegen && { color: colors.warning }]}>
-                    {confirmRegen ? 'Confirm?' : 'Regenerate'}
-                  </Text>
-                </Pressable>
-                {confirmRegen && (
-                  <Pressable style={styles.keyBtn} onPress={() => setConfirmRegen(false)}>
-                    <Text style={styles.keyBtnText}>Cancel</Text>
-                  </Pressable>
-                )}
-              </View>
-              {confirmRegen && (
-                <Text style={styles.regenWarning}>This will invalidate the current key.</Text>
-              )}
-            </View>
+      {/* Bargrall Apps account */}
+      <Card>
+        <CardHeader title="Bargrall Apps account" Icon={UserIcon} right={
+          <View style={styles.managed}>
+            <ShieldCheck size={12} color={colors.blueText} />
+            <Text style={styles.managedText}>Managed by Bargrall Apps</Text>
           </View>
+        } />
+        <View style={styles.profile}>
+          <View style={styles.avatar}><Text style={styles.avatarText}>{initials}</Text></View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.name} numberOfLines={1}>{user?.name || '—'}</Text>
+            <Text style={styles.email} numberOfLines={1}>{user?.email}</Text>
+          </View>
+        </View>
+        <Text style={styles.note}>
+          You sign in to Backup Manager with your Bargrall Apps account. Name, e-mail and password are managed in Bargrall Apps.
+        </Text>
+      </Card>
 
-          {/* Push Notifications */}
-          <View style={styles.card}>
-            <View style={styles.cardHeader}>
-              <Bell size={18} color={colors.blueLight} />
-              <Text style={styles.cardTitle}>Push Notifications</Text>
-            </View>
-            {(['none', 'warning_and_critical', 'critical_only'] as const).map((opt) => {
-              const labels = {
-                none: 'Disabled',
-                warning_and_critical: 'Critical & Warning',
-                critical_only: 'Critical only',
-              };
-              const active = notifPref === opt;
-              return (
-                <Pressable
-                  key={opt}
-                  onPress={() => setNotifPref(opt)}
-                  style={[styles.prefOption, active && styles.prefOptionActive]}
-                >
-                  <Text style={[styles.prefOptionText, active && styles.prefOptionTextActive]}>
-                    {labels[opt]}
-                  </Text>
-                </Pressable>
-              );
-            })}
-            {notifMsg ? <Text style={notifMsg === 'Preference saved' ? styles.successText : styles.errorText}>{notifMsg}</Text> : null}
-            <Pressable
-              style={[styles.submitBtn, savingNotif && styles.btnDisabled]}
-              onPress={handleSaveNotifPref}
-              disabled={savingNotif}
-            >
-              {savingNotif
-                ? <ActivityIndicator size="small" color="#fff" />
-                : <Text style={styles.submitBtnText}>Save</Text>}
+      {/* Push notifications */}
+      <Card style={styles.gap}>
+        <CardHeader title="Push notifications" Icon={Bell} right={savingPref ? <ActivityIndicator size="small" color={colors.blueLight} /> : undefined} />
+        <View style={{ padding: 12, gap: 8 }}>
+          {PREFS.map((p) => {
+            const active = pref === p.value;
+            return (
+              <Pressable key={p.value} onPress={() => choosePref(p.value)} style={[styles.pref, active && styles.prefActive]}>
+                <View style={[styles.prefIcon, { backgroundColor: active ? 'rgba(59,130,246,0.15)' : colors.field }]}>
+                  <p.Icon size={16} color={active ? colors.blueLight : p.tint} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.prefLabel, active && { color: colors.text }]}>{p.label}</Text>
+                  <Text style={styles.prefDesc}>{p.description}</Text>
+                </View>
+                <View style={[styles.radio, active && styles.radioActive]}>{active && <View style={styles.radioDot} />}</View>
+              </Pressable>
+            );
+          })}
+          {prefMsg ? (
+            <Text style={[styles.msg, { color: prefMsg.ok ? colors.greenLight : colors.redLight }]}>{prefMsg.text}</Text>
+          ) : (
+            <Text style={styles.msg}>Mute a single device in the Devices tab.</Text>
+          )}
+        </View>
+      </Card>
+
+      {/* Webhooks & API */}
+      <Card style={styles.gap}>
+        <CardHeader title="Webhooks & API" Icon={Webhook} />
+        <View style={{ padding: 16, gap: 16 }}>
+          <View>
+            <Text style={styles.label}>Webhook endpoint</Text>
+            <Pressable style={styles.field} onPress={() => copy('url')}>
+              <Text style={styles.method}>POST</Text>
+              <Text style={styles.mono} numberOfLines={1}>{WEBHOOK_URL}</Text>
+              {copied === 'url' ? <Check size={15} color={colors.greenLight} /> : <Copy size={15} color={colors.textSecondary} />}
             </Pressable>
           </View>
 
-          {/* Change Password */}
-          <View style={styles.card}>
-            <View style={styles.cardHeader}>
-              <Lock size={18} color={colors.blueLight} />
-              <Text style={styles.cardTitle}>Change Password</Text>
+          <View>
+            <View style={styles.keyLabel}>
+              <Key size={13} color={colors.blueLight} />
+              <Text style={[styles.label, { marginBottom: 0 }]}>API key</Text>
             </View>
-
-            <Text style={styles.label}>Current Password</Text>
-            <View style={styles.pwWrap}>
-              <TextInput
-                style={[styles.input, styles.pwInput]}
-                value={currentPw}
-                onChangeText={setCurrentPw}
-                secureTextEntry={!showCurrentPw}
-                placeholder="Current password"
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="none"
-              />
-              <Pressable style={styles.eyeBtn} onPress={() => setShowCurrentPw((v) => !v)}>
-                {showCurrentPw ? <EyeOff size={16} color={colors.textSecondary} /> : <Eye size={16} color={colors.textSecondary} />}
+            <View style={styles.field}>
+              <Text style={[styles.mono, !showKey && { letterSpacing: 1 }]} numberOfLines={1} selectable={showKey}>{maskedKey}</Text>
+              <Pressable onPress={() => setShowKey((v) => !v)} hitSlop={8} accessibilityLabel={showKey ? 'Hide key' : 'Show key'}>
+                {showKey ? <EyeOff size={16} color={colors.textSecondary} /> : <Eye size={16} color={colors.textSecondary} />}
               </Pressable>
             </View>
-
-            <Text style={styles.label}>New Password</Text>
-            <View style={styles.pwWrap}>
-              <TextInput
-                style={[styles.input, styles.pwInput]}
-                value={newPw}
-                onChangeText={setNewPw}
-                secureTextEntry={!showNewPw}
-                placeholder="New password"
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="none"
-              />
-              <Pressable style={styles.eyeBtn} onPress={() => setShowNewPw((v) => !v)}>
-                {showNewPw ? <EyeOff size={16} color={colors.textSecondary} /> : <Eye size={16} color={colors.textSecondary} />}
-              </Pressable>
+            <View style={styles.keyActions}>
+              <Button title={copied === 'key' ? 'Copied' : 'Copy key'} Icon={copied === 'key' ? Check : Copy} variant="secondary" size="sm" onPress={() => copy('key')} style={{ flex: 1 }} />
+              <Button title="Regenerate" Icon={RefreshCw} variant="secondary" size="sm" onPress={() => { setRegenError(''); setConfirmRegen(true); }} style={{ flex: 1 }} />
             </View>
-
-            <Text style={styles.label}>Confirm New Password</Text>
-            <TextInput
-              style={styles.input}
-              value={confirmPw}
-              onChangeText={setConfirmPw}
-              secureTextEntry
-              placeholder="Confirm new password"
-              placeholderTextColor={colors.textMuted}
-              autoCapitalize="none"
-            />
-
-            {pwError ? <Text style={styles.errorText}>{pwError}</Text> : null}
-            {pwSuccess ? <Text style={styles.successText}>{pwSuccess}</Text> : null}
-
-            <Pressable
-              style={[styles.submitBtn, (!currentPw || !newPw || !confirmPw) && styles.btnDisabled]}
-              onPress={handleChangePassword}
-              disabled={!currentPw || !newPw || !confirmPw || changingPw}
-            >
-              {changingPw ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.submitBtnText}>Change Password</Text>}
-            </Pressable>
+            <Text style={styles.note2}>Send it as the api_key field of each webhook. Keep it secret.</Text>
           </View>
+        </View>
+      </Card>
 
-          {/* Logout */}
-          <Pressable style={styles.logoutBtn} onPress={handleLogout}>
-            <LogOut size={16} color={colors.critical} />
-            <Text style={styles.logoutText}>Logout</Text>
-          </Pressable>
-        </>
-      )}
+      <Pressable style={styles.logout} onPress={() => setConfirmLogout(true)} android_ripple={{ color: 'rgba(239,68,68,0.12)' }}>
+        <LogOut size={16} color={colors.redLight} />
+        <Text style={styles.logoutText}>Sign out</Text>
+      </Pressable>
+
+      <View style={styles.footer}>
+        <CloudCheck size={14} color={colors.textMuted} />
+        <Text style={styles.footerText}>Backup Manager v{Constants.expoConfig?.version ?? '—'}</Text>
+      </View>
+
+      <ConfirmSheet
+        visible={confirmRegen}
+        title="Regenerate API key"
+        tone="warning"
+        confirmLabel="Regenerate"
+        message="The current key stops working immediately. Every backup script that sends webhooks must be updated with the new key."
+        busy={regenerating}
+        error={regenError}
+        onConfirm={regenerate}
+        onClose={() => setConfirmRegen(false)}
+      />
+      <ConfirmSheet
+        visible={confirmLogout}
+        title="Sign out"
+        tone="warning"
+        confirmLabel="Sign out"
+        message="You will stop receiving push alerts on this phone until you sign in again."
+        onConfirm={logout}
+        onClose={() => setConfirmLogout(false)}
+      />
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bgPrimary },
-  content: { padding: 16, paddingBottom: 40 },
-  card: {
-    backgroundColor: colors.bgSecondary,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 16,
-  },
-  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 },
-  cardTitle: { color: colors.textPrimary, fontSize: 15, fontWeight: '600' },
-  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 10 },
-  rowBorder: { borderTopWidth: 1, borderTopColor: colors.border },
-  rowLabel: { color: colors.textSecondary, fontSize: 13 },
-  rowValue: { color: colors.textPrimary, fontSize: 13, fontWeight: '500' },
-  mono: { fontFamily: 'monospace' },
-  keySection: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 12, marginTop: 4 },
-  keyRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 },
-  keyValue: { color: colors.textPrimary, fontSize: 13, fontFamily: 'monospace', marginBottom: 10 },
-  keyMasked: { letterSpacing: 2 },
-  keyActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  keyBtn: {
+  root: { flex: 1, backgroundColor: colors.app },
+  content: { padding: 14, paddingBottom: 40 },
+  gap: { marginTop: 14 },
+  managed: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    backgroundColor: colors.bgTertiary,
-    borderRadius: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-  },
-  keyBtnDanger: { borderWidth: 1, borderColor: colors.warning + '60' },
-  keyBtnText: { color: colors.textSecondary, fontSize: 12 },
-  regenWarning: { color: colors.yellowLight, fontSize: 11, marginTop: 8 },
-  label: { color: colors.textSecondary, fontSize: 12, marginBottom: 4 },
-  input: {
-    backgroundColor: '#111827',
+    gap: 4,
+    backgroundColor: 'rgba(59,130,246,0.12)',
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 8,
-    color: colors.textPrimary,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-    marginBottom: 12,
+    borderColor: 'rgba(59,130,246,0.3)',
+    borderRadius: radius.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
-  pwWrap: { position: 'relative', marginBottom: 12 },
-  pwInput: { marginBottom: 0, paddingRight: 44 },
-  eyeBtn: { position: 'absolute', right: 12, top: 12 },
-  errorText: { color: colors.redLight, fontSize: 12, marginBottom: 8 },
-  successText: { color: colors.greenLight, fontSize: 12, marginBottom: 8 },
-  submitBtn: {
-    backgroundColor: colors.primary,
-    borderRadius: 8,
-    paddingVertical: 12,
+  managedText: { color: colors.blueText, fontSize: 10.5, fontWeight: '600' },
+  profile: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, paddingBottom: 10 },
+  avatar: { width: 46, height: 46, borderRadius: 23, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  name: { color: colors.text, fontSize: 16, fontWeight: '700' },
+  email: { color: colors.textSecondary, fontSize: 13, marginTop: 2 },
+  note: { color: colors.textMuted, fontSize: 12.5, lineHeight: 18, paddingHorizontal: 16, paddingBottom: 16 },
+  pref: {
+    flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 4,
-  },
-  submitBtnText: { color: '#fff', fontWeight: '600', fontSize: 14 },
-  btnDisabled: { opacity: 0.5 },
-  prefOption: {
+    gap: 12,
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 8,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    marginBottom: 8,
+    borderColor: colors.line,
+    borderRadius: 10,
+    padding: 12,
   },
-  prefOptionActive: {
-    borderColor: colors.primary,
-    backgroundColor: 'rgba(37,99,235,0.1)',
+  prefActive: { borderColor: 'rgba(59,130,246,0.6)', backgroundColor: 'rgba(59,130,246,0.08)' },
+  prefIcon: { width: 34, height: 34, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  prefLabel: { color: colors.textSoft, fontSize: 14, fontWeight: '600' },
+  prefDesc: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
+  radio: { width: 20, height: 20, borderRadius: 10, borderWidth: 1.5, borderColor: colors.lineStrong, alignItems: 'center', justifyContent: 'center' },
+  radioActive: { borderColor: colors.primary, backgroundColor: colors.primary },
+  radioDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#fff' },
+  msg: { color: colors.textMuted, fontSize: 12, paddingHorizontal: 4, paddingTop: 2 },
+  label: { color: colors.textSoft, fontSize: 13, fontWeight: '600', marginBottom: 6 },
+  keyLabel: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 },
+  field: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.field,
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
   },
-  prefOptionText: {
-    color: colors.textSecondary,
-    fontSize: 13,
-  },
-  prefOptionTextActive: {
-    color: colors.blueLight,
-    fontWeight: '600' as const,
-  },
-  logoutBtn: {
+  method: { color: colors.greenLight, fontSize: 11, fontWeight: '800' },
+  mono: { color: colors.text, fontFamily: 'monospace', fontSize: 12.5, flex: 1 },
+  keyActions: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  note2: { color: colors.textMuted, fontSize: 12, marginTop: 8 },
+  logout: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: colors.bgSecondary,
+    marginTop: 14,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 12,
+    borderColor: 'rgba(239,68,68,0.3)',
+    borderRadius: radius.md,
     paddingVertical: 14,
+    overflow: 'hidden',
   },
-  logoutText: { color: colors.critical, fontSize: 14, fontWeight: '600' },
+  logoutText: { color: colors.redLight, fontSize: 14, fontWeight: '600' },
+  footer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 22 },
+  footerText: { color: colors.textMuted, fontSize: 12 },
 });

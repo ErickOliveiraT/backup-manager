@@ -1,423 +1,300 @@
-import { useCallback, useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  FlatList,
-  Modal,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from 'react-native';
-import { Check, Copy, Pencil, Plus, Trash2, X, Webhook } from 'lucide-react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
-import {
-  createTask,
-  deleteTask,
-  getDevices,
-  getTasks,
-  updateTask,
-} from '../../src/services/api';
-import { getMe } from '../../src/services/api';
+import { Check, ClipboardList, Clock, Copy, History, Monitor, Pencil, Plus, Trash2, Webhook } from 'lucide-react-native';
+import { WEBHOOK_URL, deleteTask, getDevices, getMe, getStatus, getTasks } from '../../src/services/api';
+import { usePolling } from '../../src/hooks/usePolling';
 import { RowSkeleton } from '../../src/components/Skeleton';
-import { colors } from '../../src/theme';
-import type { Device, Task } from '../../src/types';
+import { TaskFormSheet } from '../../src/components/TaskFormSheet';
+import {
+  Button, Card, ConfirmSheet, EmptyState, ErrorBanner, FilterChip, IconButton, OptionSheet, Pagination, Sheet, StatusBadge,
+} from '../../src/components/ui';
+import { DEFAULT_CRITICAL_HOURS, DEFAULT_WARNING_HOURS, describeCron } from '../../src/lib/status';
+import { timeAgo } from '../../src/lib/time';
+import { colors, radius } from '../../src/theme';
+import type { Device, StatusEntry, Task } from '../../src/types';
+
+const LIMIT = 15;
 
 export default function TasksScreen() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
+  const [status, setStatus] = useState<StatusEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
   const [deviceFilter, setDeviceFilter] = useState('');
-  const [devicePickerOpen, setDevicePickerOpen] = useState(false);
 
-  const [editId, setEditId] = useState<string | null>(null);
-  const [editCron, setEditCron] = useState('');
-  const [editWarn, setEditWarn] = useState('');
-  const [editCrit, setEditCrit] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  const [addOpen, setAddOpen] = useState(false);
-  const [newDeviceId, setNewDeviceId] = useState('');
-  const [newTask, setNewTask] = useState('');
-  const [newCron, setNewCron] = useState('');
-  const [newWarn, setNewWarn] = useState('');
-  const [newCrit, setNewCrit] = useState('');
-  const [adding, setAdding] = useState(false);
+  const [sheet, setSheet] = useState<'device' | 'form' | null>(null);
+  const [editing, setEditing] = useState<Task | null>(null);
+  const [deleting, setDeleting] = useState<Task | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const [payloadTask, setPayloadTask] = useState<Task | null>(null);
   const [apiKey, setApiKey] = useState('');
-  const [payloadCopied, setPayloadCopied] = useState(false);
+  const [copied, setCopied] = useState<'url' | 'payload' | null>(null);
 
-  const load = useCallback(async (p = page) => {
+  const load = useCallback(async (p: number, device: string) => {
     try {
-      const [res, devs] = await Promise.all([
-        getTasks({ device_id: deviceFilter || undefined, page: p, limit: 15 }),
+      const [res, devs, st] = await Promise.all([
+        getTasks({ device_id: device || undefined, page: p, limit: LIMIT }),
         getDevices(1, 100),
+        getStatus(),
       ]);
       setTasks(res.data);
       setTotal(res.total);
       setPages(res.pages);
       setDevices(devs.data);
-    } catch { }
-  }, [page, deviceFilter]);
+      setStatus(st);
+      setError('');
+    } catch (e: any) {
+      setError(e?.message ?? 'Failed to load tasks');
+    }
+  }, []);
 
   useEffect(() => {
-    load(page).finally(() => setLoading(false));
-  }, [page, deviceFilter]);
+    load(page, deviceFilter).finally(() => setLoading(false));
+  }, [load, page, deviceFilter]);
+  usePolling(useCallback(() => load(page, deviceFilter), [load, page, deviceFilter]), 60_000);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await load(page);
+    await load(page, deviceFilter);
     setRefreshing(false);
-  }, [load, page]);
+  }, [load, page, deviceFilter]);
 
-  async function handleSave(t: Task) {
-    setSaving(true);
+  const nameOf = useCallback((id: string) => devices.find((d) => d.id === id)?.name || id, [devices]);
+  const statusOf = useMemo(() => new Map(status.map((s) => [`${s.device_id}:${s.task}`, s])), [status]);
+
+  async function confirmDelete() {
+    if (!deleting) return;
+    setBusy(true);
+    setDeleteError('');
     try {
-      const updated = await updateTask(t.id, {
-        cron: editCron || null,
-        warning_hours: editWarn ? Number(editWarn) : null,
-        critical_hours: editCrit ? Number(editCrit) : null,
-      });
-      setTasks((prev) => prev.map((x) => (x.id === t.id ? updated : x)));
-      setEditId(null);
+      await deleteTask(deleting.id);
+      setDeleting(null);
+      await load(page, deviceFilter);
     } catch (e: any) {
-      Alert.alert('Error', e.message);
+      setDeleteError(e?.message ?? 'Failed to delete task');
     } finally {
-      setSaving(false);
-    }
-  }
-
-  async function handleDelete(id: string) {
-    Alert.alert('Delete Task', 'Delete this task?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await deleteTask(id);
-            setTasks((prev) => prev.filter((t) => t.id !== id));
-            setTotal((n) => n - 1);
-          } catch (e: any) {
-            Alert.alert('Error', e.message);
-          }
-        },
-      },
-    ]);
-  }
-
-  async function handleAdd() {
-    if (!newDeviceId || !newTask) return;
-    setAdding(true);
-    try {
-      const t = await createTask({
-        device_id: newDeviceId,
-        task: newTask,
-        cron: newCron || undefined,
-        warning_hours: newWarn ? Number(newWarn) : undefined,
-        critical_hours: newCrit ? Number(newCrit) : undefined,
-      });
-      setTasks((prev) => [t, ...prev]);
-      setTotal((n) => n + 1);
-      setAddOpen(false);
-      setNewDeviceId(''); setNewTask(''); setNewCron(''); setNewWarn(''); setNewCrit('');
-    } catch (e: any) {
-      Alert.alert('Error', e.message);
-    } finally {
-      setAdding(false);
+      setBusy(false);
     }
   }
 
   async function showPayload(t: Task) {
-    try {
-      if (!apiKey) {
-        const me = await getMe();
-        setApiKey(me.api_key);
+    setPayloadTask(t);
+    if (!apiKey) {
+      try {
+        setApiKey((await getMe()).api_key);
+      } catch {
+        /* keep the placeholder */
       }
-      setPayloadTask(t);
-    } catch { }
+    }
   }
 
-  const payload = payloadTask ? JSON.stringify({
-    api_key: apiKey || '<your-api-key>',
-    device_id: payloadTask.device_id,
-    source: 'my-source',
-    task: payloadTask.task,
-    status: 'success',
-  }, null, 2) : '';
+  const payload = payloadTask
+    ? JSON.stringify(
+        {
+          api_key: apiKey || '<your-api-key>',
+          device_id: payloadTask.device_id,
+          source: 'my-source',
+          task: payloadTask.task,
+          status: 'success',
+        },
+        null,
+        2,
+      )
+    : '';
+
+  async function copy(what: 'url' | 'payload') {
+    await Clipboard.setStringAsync(what === 'url' ? WEBHOOK_URL : payload);
+    setCopied(what);
+    setTimeout(() => setCopied(null), 1800);
+  }
+
+  const renderItem = ({ item: t }: { item: Task }) => {
+    const st = statusOf.get(`${t.device_id}:${t.task}`);
+    return (
+      <View style={styles.card}>
+        <View style={styles.top}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.task} numberOfLines={1}>{t.task}</Text>
+            <View style={styles.deviceRow}>
+              <Monitor size={12} color={colors.textMuted} />
+              <Text style={styles.device} numberOfLines={1}>{nameOf(t.device_id)}</Text>
+            </View>
+          </View>
+          {st ? <StatusBadge status={st.status} /> : <Text style={styles.noData}>No events</Text>}
+        </View>
+
+        <View style={styles.meta}>
+          <View style={styles.metaBox}>
+            <Text style={styles.metaLabel}>Schedule</Text>
+            <Text style={styles.metaValue} numberOfLines={1}>{describeCron(t.cron)}</Text>
+            {t.cron ? <Text style={styles.cron} numberOfLines={1}>{t.cron}</Text> : null}
+          </View>
+          <View style={styles.metaBox}>
+            <Text style={styles.metaLabel}>Thresholds</Text>
+            <Text style={styles.metaValue}>
+              <Text style={{ color: colors.yellow }}>{t.warning_hours ?? DEFAULT_WARNING_HOURS}h</Text>
+              <Text style={{ color: colors.textMuted }}> / </Text>
+              <Text style={{ color: colors.redLight }}>{t.critical_hours ?? DEFAULT_CRITICAL_HOURS}h</Text>
+            </Text>
+            {t.warning_hours === undefined && t.critical_hours === undefined ? <Text style={styles.cron}>defaults</Text> : null}
+          </View>
+        </View>
+
+        <View style={styles.footer}>
+          <Clock size={13} color={colors.textMuted} />
+          <Text style={styles.footerText} numberOfLines={1}>
+            {st ? `Last event ${timeAgo(st.last_event.timestamp)}` : 'Waiting for the first webhook'}
+          </Text>
+          <IconButton Icon={History} label="History" size={17}
+            onPress={() => router.navigate({ pathname: '/events', params: { device_id: t.device_id, task: t.task } })} />
+          <IconButton Icon={Webhook} label="Webhook payload" size={17} onPress={() => showPayload(t)} />
+          <IconButton Icon={Pencil} label="Edit" size={17} onPress={() => { setEditing(t); setSheet('form'); }} />
+          <IconButton Icon={Trash2} label="Delete" size={17} tone="danger" onPress={() => { setDeleteError(''); setDeleting(t); }} />
+        </View>
+      </View>
+    );
+  };
 
   return (
     <View style={styles.root}>
-      <View style={styles.header}>
-        <Pressable style={styles.filterBtn} onPress={() => setDevicePickerOpen(true)}>
-          <Text style={styles.filterText} numberOfLines={1}>{deviceFilter || 'All devices'}</Text>
-        </Pressable>
-        <Pressable style={styles.addBtn} onPress={() => setAddOpen(true)}>
-          <Plus size={16} color="#fff" />
-          <Text style={styles.addBtnText}>Add Task</Text>
-        </Pressable>
-      </View>
+      <FlatList
+        data={loading ? [] : tasks}
+        keyExtractor={(t) => t.id}
+        renderItem={renderItem}
+        contentContainerStyle={styles.content}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.blueLight} colors={[colors.primary]} progressBackgroundColor={colors.surface} />}
+        ListHeaderComponent={
+          <View>
+            {error ? <ErrorBanner message={error} onRetry={onRefresh} /> : null}
+            <View style={styles.header}>
+              <FilterChip label="Devices" value={deviceFilter ? nameOf(deviceFilter) : 'All Devices'} Icon={Monitor} active={!!deviceFilter} onPress={() => setSheet('device')} />
+              <View style={{ flex: 1 }} />
+              <Button title="Add Task" Icon={Plus} size="sm" onPress={() => { setEditing(null); setSheet('form'); }} />
+            </View>
+            {loading && Array.from({ length: 5 }).map((_, i) => <RowSkeleton key={i} />)}
+          </View>
+        }
+        ListEmptyComponent={
+          loading ? null : (
+            <Card>
+              <EmptyState
+                Icon={ClipboardList}
+                title={deviceFilter ? 'No tasks for this device' : 'No tasks yet'}
+                description="Register a task to set its schedule and alert thresholds. Tasks are also created by the first webhook."
+                action={<Button title="Add task" Icon={Plus} size="sm" onPress={() => { setEditing(null); setSheet('form'); }} />}
+              />
+            </Card>
+          )
+        }
+        ListFooterComponent={!loading ? <Pagination page={page} pages={pages} total={total} noun="tasks" onPage={setPage} /> : null}
+      />
 
-      {loading ? (
-        <View style={{ padding: 16 }}>
-          {Array.from({ length: 5 }).map((_, i) => <RowSkeleton key={i} />)}
+      <OptionSheet
+        visible={sheet === 'device'}
+        title="Device"
+        allLabel="All Devices"
+        options={devices.map((d) => ({ value: d.id, label: d.name || d.id }))}
+        selected={deviceFilter ? [deviceFilter] : []}
+        onChange={(v) => { setPage(1); setDeviceFilter(v[0] ?? ''); }}
+        onClose={() => setSheet(null)}
+      />
+
+      <TaskFormSheet
+        visible={sheet === 'form'}
+        devices={devices}
+        task={editing}
+        defaultDeviceId={deviceFilter}
+        onClose={() => { setSheet(null); setEditing(null); }}
+        onSaved={() => load(page, deviceFilter)}
+      />
+
+      <ConfirmSheet
+        visible={!!deleting}
+        title="Delete task"
+        message={`Delete ${deleting?.task} on ${deleting ? nameOf(deleting.device_id) : ''}? Its events are kept, but the schedule and thresholds are lost.`}
+        busy={busy}
+        error={deleteError}
+        onConfirm={confirmDelete}
+        onClose={() => setDeleting(null)}
+      />
+
+      <Sheet visible={!!payloadTask} title="Webhook payload" subtitle={payloadTask ? `${payloadTask.device_id} / ${payloadTask.task}` : undefined} onClose={() => setPayloadTask(null)}>
+        <Text style={styles.label}>Endpoint</Text>
+        <Pressable style={styles.endpoint} onPress={() => copy('url')}>
+          <Text style={styles.method}>POST</Text>
+          <Text style={styles.endpointText} numberOfLines={1}>{WEBHOOK_URL}</Text>
+          {copied === 'url' ? <Check size={15} color={colors.greenLight} /> : <Copy size={15} color={colors.textSecondary} />}
+        </Pressable>
+        <View style={styles.payloadHead}>
+          <Text style={styles.label}>Body (JSON)</Text>
+          <Pressable onPress={() => copy('payload')} hitSlop={8} style={styles.copyBtn}>
+            {copied === 'payload' ? <Check size={14} color={colors.greenLight} /> : <Copy size={14} color={colors.blueLight} />}
+            <Text style={[styles.copyText, copied === 'payload' && { color: colors.greenLight }]}>{copied === 'payload' ? 'Copied' : 'Copy'}</Text>
+          </Pressable>
         </View>
-      ) : (
-        <FlatList
-          data={tasks}
-          keyExtractor={(t) => t.id}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
-          contentContainerStyle={styles.list}
-          renderItem={({ item: t }) => (
-            editId === t.id ? (
-              <View style={styles.editCard}>
-                <Text style={styles.editCardTitle}>{t.device_id} / {t.task}</Text>
-                <View style={styles.editRow}>
-                  <TextInput style={styles.editInput} value={editCron} onChangeText={setEditCron} placeholder="Cron" placeholderTextColor={colors.textMuted} />
-                  <TextInput style={[styles.editInput, styles.smallInput]} value={editWarn} onChangeText={setEditWarn} placeholder="Warn h" placeholderTextColor={colors.textMuted} keyboardType="numeric" />
-                  <TextInput style={[styles.editInput, styles.smallInput]} value={editCrit} onChangeText={setEditCrit} placeholder="Crit h" placeholderTextColor={colors.textMuted} keyboardType="numeric" />
-                </View>
-                <View style={styles.editActions}>
-                  <Pressable style={styles.editSaveBtn} onPress={() => handleSave(t)} disabled={saving}>
-                    {saving ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.editSaveBtnText}>Save</Text>}
-                  </Pressable>
-                  <Pressable style={styles.editCancelBtn} onPress={() => setEditId(null)}>
-                    <Text style={styles.editCancelBtnText}>Cancel</Text>
-                  </Pressable>
-                </View>
-              </View>
-            ) : (
-              <View style={styles.row}>
-                <View style={styles.rowInfo}>
-                  <Text style={styles.rowDevice}>{t.device_id}</Text>
-                  <Text style={styles.rowTask}>{t.task}</Text>
-                  {t.cron ? <Text style={styles.rowMeta}>{t.cron}</Text> : null}
-                  {(t.warning_hours || t.critical_hours) ? (
-                    <Text style={styles.rowMeta}>
-                      {t.warning_hours ? `⚠ ${t.warning_hours}h` : ''}{t.warning_hours && t.critical_hours ? '  ' : ''}{t.critical_hours ? `✖ ${t.critical_hours}h` : ''}
-                    </Text>
-                  ) : null}
-                </View>
-                <Pressable style={styles.iconBtn} onPress={() => showPayload(t)}>
-                  <Webhook size={15} color={colors.textSecondary} />
-                </Pressable>
-                <Pressable style={styles.iconBtn} onPress={() => { setEditId(t.id); setEditCron(t.cron ?? ''); setEditWarn(t.warning_hours ? String(t.warning_hours) : ''); setEditCrit(t.critical_hours ? String(t.critical_hours) : ''); }}>
-                  <Pencil size={15} color={colors.blueLight} />
-                </Pressable>
-                <Pressable style={styles.iconBtn} onPress={() => handleDelete(t.id)}>
-                  <Trash2 size={15} color={colors.critical} />
-                </Pressable>
-              </View>
-            )
-          )}
-          ListFooterComponent={
-            pages > 1 ? (
-              <View style={styles.pagination}>
-                <Pressable disabled={page <= 1} onPress={() => setPage((p) => p - 1)} style={[styles.pageBtn, page <= 1 && styles.pageBtnDisabled]}>
-                  <Text style={styles.pageBtnText}>‹</Text>
-                </Pressable>
-                <Text style={styles.pageInfo}>{page} / {pages}</Text>
-                <Pressable disabled={page >= pages} onPress={() => setPage((p) => p + 1)} style={[styles.pageBtn, page >= pages && styles.pageBtnDisabled]}>
-                  <Text style={styles.pageBtnText}>›</Text>
-                </Pressable>
-              </View>
-            ) : null
-          }
-        />
-      )}
-
-      {/* Device picker */}
-      <Modal visible={devicePickerOpen} transparent animationType="fade" onRequestClose={() => setDevicePickerOpen(false)}>
-        <Pressable style={styles.backdrop} onPress={() => setDevicePickerOpen(false)}>
-          <View style={styles.pickerCard}>
-            <Text style={styles.pickerTitle}>Filter by Device</Text>
-            {[{ id: '', name: 'All devices' }, ...devices].map((d) => (
-              <TouchableOpacity
-                key={d.id}
-                style={[styles.pickerItem, deviceFilter === d.id && styles.pickerItemActive]}
-                onPress={() => { setDeviceFilter(d.id); setDevicePickerOpen(false); setPage(1); }}
-              >
-                <Text style={[styles.pickerItemText, deviceFilter === d.id && styles.pickerItemTextActive]}>
-                  {d.name || d.id || 'All devices'}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </Pressable>
-      </Modal>
-
-      {/* Add modal */}
-      <Modal visible={addOpen} transparent animationType="fade" onRequestClose={() => setAddOpen(false)}>
-        <Pressable style={styles.backdrop} onPress={() => setAddOpen(false)}>
-          <View style={styles.modal}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Add Task</Text>
-              <Pressable onPress={() => setAddOpen(false)}><X size={20} color={colors.textSecondary} /></Pressable>
-            </View>
-            <Text style={styles.label}>Device ID</Text>
-            <TextInput style={styles.input} value={newDeviceId} onChangeText={setNewDeviceId} placeholder="device-id" placeholderTextColor={colors.textMuted} autoCapitalize="none" />
-            <Text style={styles.label}>Task</Text>
-            <TextInput style={styles.input} value={newTask} onChangeText={setNewTask} placeholder="task-name" placeholderTextColor={colors.textMuted} autoCapitalize="none" />
-            <Text style={styles.label}>Cron (optional)</Text>
-            <TextInput style={styles.input} value={newCron} onChangeText={setNewCron} placeholder="0 2 * * *" placeholderTextColor={colors.textMuted} autoCapitalize="none" />
-            <View style={styles.rowInputs}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.label}>Warn hours</Text>
-                <TextInput style={styles.input} value={newWarn} onChangeText={setNewWarn} placeholder="24" placeholderTextColor={colors.textMuted} keyboardType="numeric" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.label}>Crit hours</Text>
-                <TextInput style={styles.input} value={newCrit} onChangeText={setNewCrit} placeholder="72" placeholderTextColor={colors.textMuted} keyboardType="numeric" />
-              </View>
-            </View>
-            <View style={styles.modalActions}>
-              <Pressable style={styles.cancelBtn} onPress={() => setAddOpen(false)}>
-                <Text style={styles.cancelBtnText}>Cancel</Text>
-              </Pressable>
-              <Pressable style={[styles.submitBtn, (!newDeviceId || !newTask) && styles.btnDisabled]} onPress={handleAdd} disabled={!newDeviceId || !newTask || adding}>
-                {adding ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.submitBtnText}>Add</Text>}
-              </Pressable>
-            </View>
-          </View>
-        </Pressable>
-      </Modal>
-
-      {/* Payload modal */}
-      <Modal visible={!!payloadTask} transparent animationType="fade" onRequestClose={() => setPayloadTask(null)}>
-        <Pressable style={styles.backdrop} onPress={() => setPayloadTask(null)}>
-          <View style={styles.modal}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Webhook Payload</Text>
-              <Pressable onPress={() => setPayloadTask(null)}><X size={20} color={colors.textSecondary} /></Pressable>
-            </View>
-            <Text style={styles.payloadHint}>POST to: /webhooks/sync</Text>
-            <Text style={styles.payloadCode}>{payload}</Text>
-            <Pressable
-              style={styles.copyBtn}
-              onPress={async () => {
-                await Clipboard.setStringAsync(payload);
-                setPayloadCopied(true);
-                setTimeout(() => setPayloadCopied(false), 2000);
-              }}
-            >
-              <Copy size={15} color={payloadCopied ? colors.greenLight : colors.textSecondary} />
-              <Text style={[styles.copyBtnText, payloadCopied && { color: colors.greenLight }]}>
-                {payloadCopied ? 'Copiado!' : 'Copiar'}
-              </Text>
-            </Pressable>
-          </View>
-        </Pressable>
-      </Modal>
+        <View style={styles.code}>
+          <Text style={styles.codeText} selectable>{payload}</Text>
+        </View>
+        <Text style={styles.hint}>Send status "error" when the backup fails. The event time is the moment the webhook is received.</Text>
+      </Sheet>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bgPrimary },
-  header: {
+  root: { flex: 1, backgroundColor: colors.app },
+  content: { padding: 14, paddingBottom: 32 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 },
+  card: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: radius.md,
+    padding: 14,
+    paddingBottom: 6,
+    marginBottom: 10,
+    gap: 12,
+  },
+  top: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  task: { color: colors.text, fontSize: 15, fontWeight: '700' },
+  deviceRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 3 },
+  device: { color: colors.textSecondary, fontSize: 13 },
+  noData: { color: colors.textFaint, fontSize: 12 },
+  meta: { flexDirection: 'row', gap: 8 },
+  metaBox: { flex: 1, backgroundColor: colors.field, borderRadius: 10, padding: 10, gap: 3 },
+  metaLabel: { color: colors.textMuted, fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5 },
+  metaValue: { color: colors.textSoft, fontSize: 13, fontWeight: '600' },
+  cron: { color: colors.textMuted, fontSize: 11.5, fontFamily: 'monospace' },
+  footer: { flexDirection: 'row', alignItems: 'center', gap: 4, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 4 },
+  footerText: { color: colors.textMuted, fontSize: 12, flex: 1, marginLeft: 2 },
+  label: { color: colors.textSoft, fontSize: 13, fontWeight: '600', marginBottom: 6 },
+  endpoint: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 16,
-    paddingBottom: 8,
     gap: 8,
-  },
-  filterBtn: {
-    flex: 1,
-    backgroundColor: colors.bgSecondary,
+    backgroundColor: colors.field,
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  filterText: { color: colors.textSecondary, fontSize: 12 },
-  addBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.secondary,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  addBtnText: { color: '#fff', fontSize: 13, fontWeight: '600' },
-  list: { paddingHorizontal: 16, paddingBottom: 32 },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    gap: 4,
-  },
-  rowInfo: { flex: 1 },
-  rowDevice: { color: colors.blueLight, fontSize: 11, fontFamily: 'monospace' },
-  rowTask: { color: colors.textPrimary, fontSize: 13, fontFamily: 'monospace', marginTop: 2 },
-  rowMeta: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
-  iconBtn: { padding: 12 },
-  editCard: {
-    backgroundColor: colors.bgSecondary,
-    borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.line,
     borderRadius: 10,
-    padding: 12,
-    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    marginBottom: 16,
   },
-  editCardTitle: { color: colors.textSecondary, fontSize: 11, marginBottom: 8 },
-  editRow: { flexDirection: 'row', gap: 6 },
-  editInput: {
-    flex: 2,
-    backgroundColor: '#111827',
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 6,
-    color: colors.textPrimary,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    fontSize: 13,
-  },
-  smallInput: { flex: 1 },
-  editActions: { flexDirection: 'row', gap: 8, marginTop: 8 },
-  editSaveBtn: { flex: 1, backgroundColor: colors.primary, borderRadius: 6, paddingVertical: 8, alignItems: 'center' },
-  editSaveBtnText: { color: '#fff', fontWeight: '600', fontSize: 13 },
-  editCancelBtn: { flex: 1, backgroundColor: colors.bgTertiary, borderRadius: 6, paddingVertical: 8, alignItems: 'center' },
-  editCancelBtnText: { color: colors.textPrimary, fontSize: 13 },
-  pagination: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, paddingVertical: 16 },
-  pageBtn: { backgroundColor: colors.bgSecondary, borderWidth: 1, borderColor: colors.border, borderRadius: 6, width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
-  pageBtnDisabled: { opacity: 0.4 },
-  pageBtnText: { color: colors.textPrimary, fontSize: 18 },
-  pageInfo: { color: colors.textSecondary, fontSize: 13 },
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', padding: 24 },
-  pickerCard: { backgroundColor: colors.bgSecondary, borderWidth: 1, borderColor: colors.border, borderRadius: 16, padding: 16 },
-  pickerTitle: { color: colors.textPrimary, fontSize: 15, fontWeight: '600', marginBottom: 12 },
-  pickerItem: { paddingVertical: 12, paddingHorizontal: 8, borderRadius: 8, marginBottom: 2 },
-  pickerItemActive: { backgroundColor: colors.primary + '22' },
-  pickerItemText: { color: colors.textSecondary, fontSize: 14 },
-  pickerItemTextActive: { color: colors.blueLight, fontWeight: '600' },
-  modal: { backgroundColor: colors.bgSecondary, borderWidth: 1, borderColor: colors.border, borderRadius: 16, padding: 20 },
-  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
-  modalTitle: { color: colors.textPrimary, fontSize: 16, fontWeight: '600' },
-  label: { color: colors.textSecondary, fontSize: 12, marginBottom: 4 },
-  input: { backgroundColor: '#111827', borderWidth: 1, borderColor: colors.border, borderRadius: 8, color: colors.textPrimary, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14, marginBottom: 12 },
-  rowInputs: { flexDirection: 'row', gap: 10 },
-  modalActions: { flexDirection: 'row', gap: 10, marginTop: 4 },
-  cancelBtn: { flex: 1, backgroundColor: colors.bgTertiary, borderRadius: 8, paddingVertical: 11, alignItems: 'center' },
-  cancelBtnText: { color: colors.textPrimary, fontWeight: '500' },
-  submitBtn: { flex: 1, backgroundColor: colors.secondary, borderRadius: 8, paddingVertical: 11, alignItems: 'center' },
-  submitBtnText: { color: '#fff', fontWeight: '600' },
-  btnDisabled: { opacity: 0.5 },
-  payloadHint: { color: colors.textMuted, fontSize: 11, marginBottom: 8 },
-  payloadCode: { color: colors.greenLight, fontSize: 12, fontFamily: 'monospace', lineHeight: 20, padding: 12, backgroundColor: '#0a0f1a', borderRadius: 8, width: '100%' },
-  copyBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 10, backgroundColor: colors.bgTertiary, borderRadius: 8, paddingVertical: 9 },
-  copyBtnText: { color: colors.textSecondary, fontSize: 13, fontWeight: '500' },
+  method: { color: colors.greenLight, fontSize: 11, fontWeight: '800' },
+  endpointText: { color: colors.text, fontSize: 12.5, fontFamily: 'monospace', flex: 1 },
+  payloadHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  copyBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 6 },
+  copyText: { color: colors.blueLight, fontSize: 13, fontWeight: '600' },
+  code: { backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line, borderRadius: 10, padding: 12 },
+  codeText: { color: colors.blueText, fontFamily: 'monospace', fontSize: 12.5, lineHeight: 19 },
+  hint: { color: colors.textMuted, fontSize: 12, marginTop: 10, lineHeight: 17, marginBottom: 8 },
 });

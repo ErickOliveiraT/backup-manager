@@ -12,6 +12,8 @@ import type {
 } from '../types';
 
 const BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL ?? 'https://bargrall-apps-backup-manager.web.app/api';
+export const API_BASE_URL = BASE_URL;
+export const WEBHOOK_URL = `${BASE_URL}/webhooks/sync`;
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = await getToken();
@@ -100,6 +102,7 @@ export async function deleteTask(id: string): Promise<void> {
 
 export async function getEvents(params: {
   device_id?: string;
+  task?: string;
   status?: 'success' | 'error';
   date_from?: string;
   date_to?: string;
@@ -108,6 +111,7 @@ export async function getEvents(params: {
 } = {}): Promise<PaginatedEvents> {
   const q = new URLSearchParams();
   if (params.device_id) q.set('device_id', params.device_id);
+  if (params.task) q.set('task', params.task);
   if (params.status) q.set('status', params.status);
   if (params.date_from) q.set('date_from', params.date_from);
   if (params.date_to) q.set('date_to', params.date_to);
