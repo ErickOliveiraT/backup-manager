@@ -12,7 +12,7 @@ import eventsRouter from './routes/events.js'
 import statusRouter from './routes/status.js'
 import tasksRouter from './routes/tasks.js'
 import usersRouter from './routes/users.js'
-import { getAllEvents } from './services/eventService.js'
+import { getStatusEvents } from './services/eventService.js'
 import { getTasks } from './services/taskService.js'
 import { getDevices } from './services/deviceService.js'
 import { calculateStatus } from './services/statusService.js'
@@ -62,7 +62,8 @@ export const bmApi = onRequest({ invoker: 'public' }, app)
 export const bmDailyNotifications = onSchedule(
   { schedule: '0 20 * * *', timeZone: 'America/Sao_Paulo' },
   async () => {
-    const [events, tasks, devices, users] = await Promise.all([getAllEvents(), getTasks(), getDevices(), getUsersWithFcmToken()])
+    const [tasks, devices, users] = await Promise.all([getTasks(), getDevices(), getUsersWithFcmToken()])
+    const events = await getStatusEvents(tasks)
 
     console.log(`[dailyNotifications] events=${events.length} tasks=${tasks.length} devices=${devices.length} eligible_users=${users.length}`)
 

@@ -4,15 +4,12 @@ import { addEvent } from '../services/eventService.js'
 import { deviceExists, addDevice } from '../services/deviceService.js'
 import { taskExists, addTask } from '../services/taskService.js'
 import { requireApiKey } from '../middleware/auth.js'
+import { toSaoPauloISO } from '../lib/time.js'
 import type { BackupEvent } from '../types.js'
 
 const router = Router()
 
 const REQUIRED = ['device_id', 'source', 'task', 'status'] as const
-
-function nowInSaoPaulo(): string {
-  return new Date().toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' }).replace(' ', 'T') + '-03:00'
-}
 
 router.post('/sync', requireApiKey, async (req: Request, res: Response) => {
   const body = req.body as Record<string, unknown>
@@ -28,7 +25,7 @@ router.post('/sync', requireApiKey, async (req: Request, res: Response) => {
     source: body.source as string,
     task: body.task as string,
     status: body.status as BackupEvent['status'],
-    timestamp: nowInSaoPaulo(),
+    timestamp: toSaoPauloISO(new Date()),
   }
 
   const event = await addEvent(payload)

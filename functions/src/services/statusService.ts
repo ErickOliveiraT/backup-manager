@@ -7,6 +7,8 @@ const DEFAULT_CRITICAL_H = 72
 const DAY = 24 * HOUR
 export const HISTORY_DAYS = 14
 
+export const taskKey = (deviceId: string, task: string) => `${deviceId}:${task}`
+
 function nextExpected(cron?: string): string | undefined {
   if (!cron?.trim()) return undefined
   try {
@@ -39,17 +41,26 @@ function dailyHistory(events: BackupEvent[], now: number): DailyCount[] {
   return buckets
 }
 
-export function calculateStatus(events: BackupEvent[], tasks: Task[], devices: Device[]): StatusEntry[] {
+/**
+ * `events` pode ser parcial (ver getStatusEvents). Nesse caso, `counts` traz o total real de eventos por tarefa;
+ * sem ele, event_count conta só os eventos recebidos.
+ */
+export function calculateStatus(
+  events: BackupEvent[],
+  tasks: Task[],
+  devices: Device[],
+  counts?: Map<string, number>
+): StatusEntry[] {
   const deviceIds = new Set(devices.map((d) => d.id))
   const taskMap = new Map<string, Task>()
   for (const t of tasks) {
-    taskMap.set(`${t.device_id}:${t.task}`, t)
+    taskMap.set(taskKey(t.device_id, t.task), t)
   }
 
   const groups = new Map<string, BackupEvent[]>()
   for (const event of events) {
     if (!deviceIds.has(event.device_id)) continue
-    const key = `${event.device_id}:${event.task}`
+    const key = taskKey(event.device_id, event.task)
     if (!taskMap.has(key)) continue
     const group = groups.get(key) ?? []
     group.push(event)
@@ -94,7 +105,7 @@ export function calculateStatus(events: BackupEvent[], tasks: Task[], devices: D
       task,
       last_event: lastEvent,
       status,
-      event_count: groupEvents.length,
+      event_count: counts?.get(key) ?? groupEvents.length,
       task_config: taskConfig,
       next_expected: nextExpected(taskConfig?.cron),
       last_success: lastSuccess?.timestamp,
