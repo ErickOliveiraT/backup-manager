@@ -6,8 +6,7 @@ import {
 } from 'lucide-react'
 import { useLastUpdated } from '../context/LastUpdatedContext'
 import { logout } from '../services/auth'
-import { fetchDevices, fetchMe, fetchStatus } from '../services/api'
-import { usePolling } from '../hooks/usePolling'
+import { fetchDevices, fetchMe, fetchStatus, invalidateStatus } from '../services/api'
 import { timeAgo } from '../lib/time'
 import { SEVERITY } from '../lib/status'
 import { Popover } from './Popover'
@@ -69,15 +68,16 @@ export function Navbar() {
     const id = setInterval(() => forceRender((n) => n + 1), 15_000)
     return () => clearInterval(id)
   }, [loadStatus])
-  usePolling(loadStatus, 60_000)
 
   const handleLogout = () => {
+    invalidateStatus()
     void logout()
     navigate('/login')
   }
 
   const handleRefresh = useCallback(() => {
     setSpinning(true)
+    invalidateStatus()
     refresh()
     loadStatus()
     setTimeout(() => setSpinning(false), 700)

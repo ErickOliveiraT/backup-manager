@@ -24,8 +24,6 @@ frontend/
 │   │   ├── EventsPage.tsx
 │   │   ├── SettingsPage.tsx
 │   │   └── LoginPage.tsx
-│   ├── hooks/
-│   │   └── usePolling.ts  # auto-refresh das páginas
 │   ├── services/
 │   │   ├── api.ts         # todas as chamadas HTTP (BASE_URL via VITE_API_BASE_URL)
 │   │   └── auth.ts        # token no localStorage

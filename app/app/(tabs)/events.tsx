@@ -4,7 +4,6 @@ import { router, useLocalSearchParams } from 'expo-router';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { CalendarDays, CircleCheck, CircleX, ClipboardList, Funnel, Inbox, Monitor, Trash2, X } from 'lucide-react-native';
 import { deleteEvent, getDevices, getEvents, getTasks } from '../../src/services/api';
-import { usePolling } from '../../src/hooks/usePolling';
 import { RowSkeleton } from '../../src/components/Skeleton';
 import { Button, Card, ConfirmSheet, EmptyState, ErrorBanner, FilterChip, IconButton, OptionSheet, Pagination, Sheet } from '../../src/components/ui';
 import { colors, radius } from '../../src/theme';
@@ -105,7 +104,6 @@ export default function EventsScreen() {
   useEffect(() => {
     load().finally(() => setLoading(false));
   }, [load]);
-  usePolling(load, 60_000);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);

@@ -24,11 +24,30 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     throw new Error(body.error ?? `Request failed: ${res.status}`)
   }
 
+  if (options?.method && options.method !== 'GET') invalidateStatus()
+
   if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
 }
 
-export const fetchStatus = () => request<StatusEntry[]>('/status')
+// /status é a chamada mais cara da API, e a Navbar e a página aberta pedem os mesmos dados quase ao mesmo tempo.
+// Chamadas próximas compartilham a mesma resposta; qualquer alteração de dados (ou o botão de sync) a descarta.
+const STATUS_MAX_AGE_MS = 30_000
+let statusCache: { at: number; promise: Promise<StatusEntry[]> } | null = null
+
+export const invalidateStatus = () => {
+  statusCache = null
+}
+
+export const fetchStatus = (): Promise<StatusEntry[]> => {
+  if (statusCache && Date.now() - statusCache.at < STATUS_MAX_AGE_MS) return statusCache.promise
+  const entry = { at: Date.now(), promise: request<StatusEntry[]>('/status') }
+  statusCache = entry
+  entry.promise.catch(() => {
+    if (statusCache === entry) statusCache = null
+  })
+  return entry.promise
+}
 
 export const fetchDevices = () => request<Device[]>('/devices')
 

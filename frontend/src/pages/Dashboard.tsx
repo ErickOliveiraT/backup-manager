@@ -6,7 +6,6 @@ import {
 } from 'lucide-react'
 import { fetchStatus, fetchDevices, fetchEvents } from '../services/api'
 import { useLastUpdated } from '../context/LastUpdatedContext'
-import { usePolling } from '../hooks/usePolling'
 import { StatusCard, StatusRow, StatusListHeader } from '../components/StatusCard'
 import { StatCard } from '../components/StatCard'
 import { DonutChart } from '../components/DonutChart'
@@ -117,8 +116,6 @@ export function Dashboard() {
   useEffect(() => {
     setRefresh(refreshAll)
   }, [setRefresh, refreshAll])
-
-  usePolling(refreshAll, 60_000)
 
   const deviceNameMap = useMemo(() => Object.fromEntries(devices.map((d) => [d.id, d.name || d.id])), [devices])
   const nameOf = (id: string) => deviceNameMap[id] ?? id

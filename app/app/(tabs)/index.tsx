@@ -5,7 +5,6 @@ import {
   AlertTriangle, Bell, CheckCircle2, CircleX, Clock, Funnel, ListChecks, Monitor, Plus, Search, SearchX, X,
 } from 'lucide-react-native';
 import { getDevices, getEvents, getStatus } from '../../src/services/api';
-import { usePolling } from '../../src/hooks/usePolling';
 import { CardSkeleton, StatSkeleton } from '../../src/components/Skeleton';
 import { StatCard } from '../../src/components/StatCard';
 import { StatusCard } from '../../src/components/StatusCard';
@@ -63,7 +62,6 @@ export default function DashboardScreen() {
   useEffect(() => {
     load().finally(() => setLoading(false));
   }, [load]);
-  usePolling(load, 60_000);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);

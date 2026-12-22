@@ -4,7 +4,6 @@ import { router } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { Check, ClipboardList, Clock, Copy, History, Monitor, Pencil, Plus, Trash2, Webhook } from 'lucide-react-native';
 import { WEBHOOK_URL, deleteTask, getDevices, getMe, getStatus, getTasks } from '../../src/services/api';
-import { usePolling } from '../../src/hooks/usePolling';
 import { RowSkeleton } from '../../src/components/Skeleton';
 import { TaskFormSheet } from '../../src/components/TaskFormSheet';
 import {
@@ -60,7 +59,6 @@ export default function TasksScreen() {
   useEffect(() => {
     load(page, deviceFilter).finally(() => setLoading(false));
   }, [load, page, deviceFilter]);
-  usePolling(useCallback(() => load(page, deviceFilter), [load, page, deviceFilter]), 60_000);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);

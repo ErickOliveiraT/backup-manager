@@ -3,7 +3,6 @@ import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'rea
 import { router } from 'expo-router';
 import { Bell, BellOff, Monitor, Pencil, Plus, Trash2 } from 'lucide-react-native';
 import { createDevice, deleteDevice, getDevices, getStatus, updateDevice } from '../../src/services/api';
-import { usePolling } from '../../src/hooks/usePolling';
 import { RowSkeleton } from '../../src/components/Skeleton';
 import { DeviceAvatar } from '../../src/components/RecentEvents';
 import {
@@ -67,7 +66,6 @@ export default function DevicesScreen() {
   useEffect(() => {
     load(page).finally(() => setLoading(false));
   }, [load, page]);
-  usePolling(useCallback(() => load(page), [load, page]), 60_000);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
